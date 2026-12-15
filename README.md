@@ -4,7 +4,9 @@
 
 Give two Codex sessions the same starting point. Ask one to build a change and the other to review it, or let both implement it independently. Compare the results in your browser before deciding what goes back into your project.
 
-For example, ask for a status filter on a task list. One version might put counts on tabs and another might group cards by progress. Try the same action on each, check what changed in the files, then decide whether either version fits.
+The built-in demo shows the same six tasks in a list and a progress board. Click “专注对比” (focus mode) to try the two layouts side by side.
+
+![The built-in demo compares a light task list with a dark progress board. Each version has its own filters and completion state.](docs/images/comparison.jpg)
 
 ## Try the built-in comparison
 
@@ -33,6 +35,10 @@ For AI tasks, install Git and sign in to Codex CLI on this computer. Use the plu
 | Have a change reviewed | 修改项目 → 双人协作 | A edits a working copy. B reviews it. If needed, A can make one correction and B can check it again. |
 | Compare implementations | 修改项目 → 两人各做一版 | A and B start from the same Git commit in separate worktrees. You can inspect the changes and available checks side by side. |
 | Explore a page design | 制作网页 | Preview supported components, combine ideas from two pages and export an adopted page as HTML or ZIP. |
+
+In “制作网页”, describe the page you want, then click “查看协作计划” to review the plan and the maximum number of model calls. You can edit the request before starting either assistant.
+
+![A sample request for two task page layouts, with both Codex sessions and the button to review the plan.](docs/images/start.jpg)
 
 Before work starts, review the file list. Preparing a folder may initialize Git or create a local commit containing your existing changes when you confirm. Applying a candidate is a separate decision. Inspect the file list under “用这一版” before confirming “确认修改原项目”. If the branch or files have changed since then, automatic undo may be unavailable.
 
