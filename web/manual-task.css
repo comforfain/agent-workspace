@@ -1,0 +1,31 @@
+.task-form.manual-task {
+  container: manual / inline-size;
+  max-width: 780px;
+  margin: 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.manual-task header p, .manual-task .manual-defaults p, .manual-task details p, .manual-task footer p {
+  color: var(--muted); font-size: 13px; line-height: 1.65;
+}
+.manual-task header p { margin-top: 7px; font-size: 14px; }
+.manual-task .manual-goal label { font-size: 15px; gap: 10px; }
+.manual-task .manual-goal textarea {
+  border: 1px solid #c9d6ce; border-radius: 14px; padding: 14px 16px; font-size: 16px;
+  box-shadow: 0 5px 18px -8px #20352e14;
+}
+.manual-task details { margin-top: 7px; }
+.manual-task summary { width: fit-content; cursor: pointer; color: var(--green); font-size: 13px; padding: 4px 0; }
+.manual-task .task-actions { margin-top: 8px; }
+.manual-defaults {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 18px;
+  border-radius: 14px; border: 1px solid #dfe7e0; background: #f4f7f3;
+}
+.manual-defaults label :is(input, textarea) { border-radius: 8px; border-color: #d1ded6; }
+.manual-task footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.manual-task footer button { flex: none; padding: 12px 24px; border-radius: 11px; font-size: 15px; }
+@container manual (max-width: 500px) {
+  .manual-defaults { padding: 12px; }
+  .manual-defaults textarea { min-height: 6.5em; }
+  .manual-task footer { display: grid; grid-template-columns: minmax(0, 1fr); }
+}

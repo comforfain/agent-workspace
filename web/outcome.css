@@ -1,0 +1,50 @@
+.outcome {
+  container-type: inline-size;
+  min-width: 0;
+  margin-top: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.outcome-tools { display: flex; align-items: center; gap: 14px; margin-bottom: 9px; }
+.outcome .outcome-tools h4 { flex: none; margin: 0; font-size: 15px; }
+.outcome-tools select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid #cdd9cb;
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+.outcome-body {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: white;
+  overflow: hidden;
+}
+.outcome-input { display: grid; align-content: start; gap: 5px; padding: 12px 14px; background: #f3f6f0; }
+.outcome-input > strong, .outcome-values dt { font-size: 12px; font-weight: 600; }
+.outcome code { display: block; font: 13px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.outcome-values { margin: 0; border-left: 1px solid var(--line); }
+.outcome-values > div { display: grid; align-items: baseline; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 9px 12px; }
+.outcome-values > div + div { border-top: 1px solid var(--line); }
+.outcome-values dd { display: grid; margin: 0; gap: 4px; }
+.outcome-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.outcome-counts > span { white-space: nowrap; }
+.outcome-counts b { color: var(--green); }
+.outcome-pass { color: #20613e; }
+.outcome-fail { color: #944321; }
+.outcome-tip, .outcome-note { color: var(--muted); font-size: 12px; }
+.outcome-note { margin: 7px 0 0; }
+.outcome-long summary { color: var(--green); cursor: pointer; }
+.outcome-long code { margin-top: 6px; }
+@container (max-width: 570px) {
+  .outcome-body { grid-template-columns: minmax(0, 1fr); }
+  .outcome-values { border-left: 0; border-top: 1px solid var(--line); }
+  .outcome-values > div { padding: 7px 10px; }
+  .outcome-tools select { flex: 1; }
+}

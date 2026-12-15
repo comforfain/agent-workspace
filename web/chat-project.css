@@ -1,0 +1,67 @@
+.chat-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.chat-edit-row .chat-edit, .starters button.chat-edit, .chat-choice .chat-edit {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #e6f2eb;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  border: 1px solid #bfd9cb;
+  border-radius: 10px;
+  padding: 8px 13px;
+}
+.chat-edit .glyph { width: 16px; height: 16px; }
+.chat-edit-row .chat-edit:hover:enabled, .starters button.chat-edit:hover:enabled {
+  background: #d5ebde;
+  border-color: #90b9a3;
+}
+.starters .chat-edit { margin-left: auto; }
+.starters .chat-edit + button:last-child { margin-left: 0; }
+.chat-choice {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding: 12px 3px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.chat-choice:focus { outline: none; }
+.chat-choice p { font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+.chat-choice > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.chat-choice .chat-edit { color: white; background: var(--green); border-color: transparent; }
+.chat-choice .chat-edit:hover { background: #114d3c; }
+.chat-choice .chat-discuss, .chat-choice .chat-revise {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--green);
+  border-radius: 10px;
+}
+.chat-choice .chat-discuss { border: 1px solid var(--line); }
+.chat-choice .chat-revise { color: var(--muted); }
+.chat-choice .chat-discuss:hover, .chat-choice .chat-revise:hover { background: #edf5f0; }
+@container conversation (max-width: 660px) {
+  .starters:has(.chat-edit) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .starters .chat-edit, .starters .chat-edit + button:last-child { margin: 0; grid-column: auto; }
+  .starters:has(.chat-edit) button { padding-inline: 5px; gap: 5px; }
+}
+@container conversation (max-width: 465px) {
+  .chat-edit-row { justify-content: space-between; gap: 6px; font-size: 12px; }
+  .chat-edit-row .chat-edit { padding: 8px 10px; }
+  .starters .chat-edit + button:last-child .glyph-arrow { display: none; }
+  .chat-choice { padding-inline: 0; }
+  .chat-choice > div { gap: 4px; }
+  .chat-choice > div button { padding-inline: 8px; min-height: 40px; }
+  .chat-choice .glyph { display: none; }
+}

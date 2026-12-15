@@ -1,0 +1,38 @@
+.pair-panel, .pair-setup, .pair-round {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
+  font-size: 14px; line-height: 1.65;
+}
+.pair-panel { margin: 14px 0; }
+.pair-retry { padding: 13px 17px; border: 1px solid #ebd4b8; background: #fff8ef; border-radius: 12px; }
+.pair-retry strong { color: #80481f; font-size: 15px; }
+.pair-retry p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.pair-retry p:last-child { color: #61594e; font-size: 13px; }
+.pair-panel .agent-picker { background: #fff; padding: 12px 18px 18px; border-color: #d5e1da; border-radius: 12px; }
+.pair-panel .agent-picker legend { color: var(--green); }
+.pair-panel .agent-picker:last-child legend { color: #864b26; }
+.pair-panel .agent-picker select { border-radius: 7px; border-color: #d1ded6; }
+.pair-consent, .pair-models, .pair-folder, .pair-download {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; color: var(--muted);
+}
+.pair-consent {
+  padding: 15px 18px; border: 1px solid #dfe7e0; border-radius: 12px; background: #f4f7f3;
+}
+.pair-consent > div, .pair-folder > div { flex: 1 1 330px; min-width: 0; }
+.pair-consent button { padding: 11px 20px; font-size: 14px; }
+.pair-consent strong, .pair-folder strong { color: var(--ink); }
+.pair-consent p:first-of-type { margin-top: 4px; }
+.pair-models { margin-top: 10px; }
+.pair-models span + span { border-left: 1px solid var(--line); padding-left: 16px; }
+.pair-folder, .pair-download { margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--line); }
+.pair-folder code { display: block; font-size: 12px; user-select: all; }
+.pair-download a { text-decoration: none; color: var(--green); border-radius: 8px; }
+.pair-download a:focus-visible { outline: 2px solid #37835d; outline-offset: 3px; }
+.pair-review { margin-top: 12px; }
+.pair-finding { margin-top: 9px; padding: 12px 15px; background: #fff8ef; border-radius: 9px; }
+.pair-finding code { color: #85441e; font-size: 13px; }
+.pair-finding p:last-child { color: #654d33; font-size: 13px; }
+.pair-panel .warning { margin: 10px 0 0; font-size: 13px; }
+.pair-panel .task-extra + .task-extra { margin-top: -14px; }
+.pair-round { gap: 10px; }
+.pair-round > .pair-download, .pair-round > .pair-review { margin-top: 0; }
+.pair-round .diff-toolbar { margin: 0; }

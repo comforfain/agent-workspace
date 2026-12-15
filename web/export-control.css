@@ -1,0 +1,14 @@
+.export-control { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.export-heading, .export-formats, .export-control .secondary {
+  display: flex; align-items: center; gap: 8px;
+}
+.export-heading { flex-wrap: wrap; gap: 5px 10px; }
+.export-heading .secondary { flex: none; padding: 6px 11px; gap: 5px; }
+.export-control .secondary { color: var(--green); border-color: #cbded4; text-align: left; }
+.export-control .secondary:hover:enabled { border-color: #85bba5; background: #f8fcfa; }
+.export-heading .glyph { width: 15px; height: 15px; }
+.export-heading [aria-expanded=true] .glyph { transform: rotate(180deg); }
+.export-formats { flex-wrap: wrap; margin: 9px 0 6px; }
+.export-formats .secondary { flex: 1 1 195px; min-width: 0; padding: 9px 12px; }
+.export-formats small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.export-control [role=status] { margin-top: 5px; color: var(--green); font-weight: 600; }
