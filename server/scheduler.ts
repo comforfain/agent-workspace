@@ -4,7 +4,7 @@ import type { Competition, Fusion, Review } from './competition-store.ts'
 import { httpError } from './http-input.ts'
 import type { Task } from './task-store.ts'
 
-export type JobKind = 'chat' | 'prepare' | 'implement' | 'pair' | 'fusion' | 'improve' | 'verify' | 'review' | 'merge' | 'preview'
+export type JobKind = 'chat' | 'prepare' | 'implement' | 'pair' | 'fusion' | 'improve' | 'verify' | 'result-check' | 'review' | 'merge' | 'preview'
 export interface ScheduleRequest {
   taskId: string
   runId: string

@@ -1,5 +1,13 @@
 import type { Candidate, CandidateExecution, Competition } from '../server/competition-store';
 import type { AutomaticStatus } from '../shared/automatic';
+import { executionIssue } from './execution-issue.ts';
+
+export function issueMessage(execution: CandidateExecution) {
+  if (execution.status === 'interrupted') return '这一步中途停了，结果还没确认。';
+  const issue = executionIssue(execution.error, execution.model);
+  if (issue) return issue;
+  return execution.error?.trim() ? '这一步没能完成，可以展开看原因。' : '这一步没能完成，暂时还不知道原因。';
+}
 
 export type LaneState = {
   slot: 'A' | 'B' | 'C';

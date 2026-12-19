@@ -151,7 +151,7 @@ export function registerProjectTrial(app: FastifyInstance, prepare: Prepare, run
     await session.done
     return session.state
   })
-  return {async close() {
+  return {get busy() {return !!active}, async close() {
     closing = true
     if (active) {
       const session = active

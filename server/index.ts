@@ -8,6 +8,8 @@ import { detectAgents } from './native-adapters.ts'
 import { Store } from './store.ts'
 import { inspectTrialImage } from './project-trial-docker.ts'
 import { canStartDesktop, startDesktop } from './docker-desktop.ts'
+import { createProjectFolderPicker } from './project-folder-picker.ts'
+import { createProjectOpener } from './project-location.ts'
 
 async function main() {
   const port = Number(process.env.AGENT_WORKSPACE_PORT ?? 4317)
@@ -34,7 +36,8 @@ async function main() {
     const agents = await detectAgents(dataDir)
     store = new Store(join(dataDir, 'workspace.sqlite'))
     const app = await createApp({
-      store, defaultProjectPath: resolve(process.argv[2] ?? process.cwd()), agents, staticRoot, dataDir,
+      store, defaultProjectPath: process.argv[2] ? resolve(process.argv[2]) : undefined, agents, staticRoot, dataDir,
+      pickFolder: createProjectFolderPicker(), openFolder: createProjectOpener(),
       desktopRoot: join(homedir(), '.codex', 'worktrees'),
       environmentProbes: {trialImage: inspectTrialImage, desktop: {available: canStartDesktop, start: startDesktop}},
     })

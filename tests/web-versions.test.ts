@@ -74,10 +74,20 @@ test('采纳、独立优化、交互对照和切回原版均保留三版快照�
   assert.equal(trio.fusion?.status, 'succeeded', trio.fusion?.error ?? '')
   const expectedVersion = trio.fusion.version
   assert.ok(expectedVersion)
+  const {projectId} = (await app.inject(base)).json<{projectId: string}>()
+  const listedOutcome = async () => {
+    const response = await app.inject('/api/projects/' + projectId + '/tasks')
+    assert.equal(response.statusCode, 200, response.body)
+    assert.doesNotMatch(response.body, /private-fusion-note|secret-session-id|old-patch/)
+    const item = response.json<{tasks: {id: string; outcome?: string}[]}>().tasks.find(row => row.id === trio.taskId)
+    assert.ok(item)
+    return item.outcome
+  }
   const identity = {competitionId: trio.id, expectedVersion}
   const original = (await preview()).versions
   assert.ok(original)
   assert.equal(original.adopted, undefined)
+  assert.notEqual(await listedOutcome(), 'web_adopted', '只生成融合版不代表用户采纳')
   assert.deepEqual(original.iterations, [])
   assert.deepEqual(await getVersions(), original)
 
@@ -104,6 +114,8 @@ test('采纳、独立优化、交互对照和切回原版均保留三版快照�
     prefix + '/adopt')).statusCode, 409)
   assert.equal((await improve({...draft, revision: original.revision})).statusCode, 409)
   const selected = await adopt(original.revision, 'C')
+  assert.equal(await listedOutcome(), 'web_adopted', '网页采纳不能标为写入原项目')
+  assert.equal(await git('rev-parse', 'HEAD'), head)
   assert.equal((await download(selected.revision, 'A')).statusCode, 409)
   assert.equal((await download(original.revision, 'C')).statusCode, 409)
   assert.equal((await download(selected.revision, 'C', 'exe')).statusCode, 400)

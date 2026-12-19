@@ -1,0 +1,21 @@
+.trial-feedback {
+  margin: 12px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); color: var(--ink); font-size: 14px; line-height: 1.6;
+}
+.trial-feedback-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.trial-feedback-row strong { font-weight: 650; margin-right: 4px; }
+.trial-feedback-row span { margin-left: auto; font-size: 13px; color: var(--muted); }
+.trial-feedback-row [data-warning] { color: #934426; }
+.trial-feedback-row button { padding: 5px 12px; }
+.trial-feedback-row .secondary { color: var(--action); }
+.trial-feedback-row button[aria-pressed="true"] {
+  background: var(--soft); color: var(--action-hover); border-color: var(--action-border);
+}
+.trial-feedback-row .trial-clear { color: var(--muted); font-size: 13px; padding-inline: 4px; }
+.trial-clear:hover:enabled { text-decoration: underline; }
+.trial-feedback-detail { margin-top: 12px; }
+.trial-feedback-detail small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.trial-feedback-detail textarea {
+  display: block; width: 100%; resize: vertical; padding: 8px 12px; margin: 5px 0 8px;
+  border: 1px solid var(--control-line); border-radius: 8px; background: white; color: var(--ink);
+}

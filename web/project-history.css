@@ -1,0 +1,68 @@
+.task-library .studio-history { gap: 12px; margin-bottom: 12px; }
+.task-library .studio-history button:last-child {
+  background: var(--action); color: white; border-color: transparent; gap: 6px; font-weight: 600;
+}
+.task-library .studio-history button:last-child:hover { background: var(--action-hover); }
+.project-history { container: history / inline-size; }
+.history-tools, .history-filters, .history-filters button, .history-search, .project-history .history-toggle {
+  display: flex; align-items: center;
+}
+.history-tools { flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; }
+.history-tools .history-search { margin-left: auto; }
+.list-incomplete button { font-weight: 600; color: var(--action); padding: 5px 10px; }
+.history-filters { gap: 3px; flex-wrap: wrap; }
+.history-filters button {
+  gap: 7px; min-height: 34px; padding: 5px 11px; border-radius: 7px;
+  font-size: 13px; color: var(--muted); font-weight: 500;
+}
+.history-filters button:hover { background: var(--hover); color: var(--action); }
+.history-filters button[aria-pressed=true] { background: var(--soft); color: var(--action-hover); font-weight: 650; }
+.history-filters button span, .project-history time { font-size: 12px; font-variant-numeric: tabular-nums; }
+.history-search {
+  width: min(100%, 230px); gap: 8px; min-height: 34px; padding: 0 10px; color: var(--muted);
+  border-radius: 7px; background: white; border: 1px solid var(--line);
+}
+.history-search .glyph, .project-history .history-toggle .glyph { width: 16px; height: 16px; }
+.history-search input {
+  flex: 1; min-width: 0; padding: 6px 0; outline: none; border: none; font-size: 13px; color: var(--ink);
+}
+.history-search input::placeholder { color: var(--muted); }
+.history-search:focus-within { outline: 2px solid var(--action); outline-offset: 1px; }
+.project-history .task-list { border: solid var(--line); border-width: 1px 0; border-radius: 0; }
+.project-history .task-row {
+  grid-template-columns: 20px minmax(0, 1fr) max(160px, 21%) 102px 18px;
+  min-height: 52px; padding: 10px; gap: 12px; border-radius: 0;
+}
+.project-history .task-row:focus-visible { outline-offset: -2px; }
+.project-history .task-symbol { width: auto; height: auto; color: var(--muted); background: none; }
+.project-history .task-row:hover .task-symbol, .project-history .task-row:hover > svg { color: var(--action); }
+.task-row-copy { min-width: 0; display: grid; gap: 3px; }
+.project-history .task-row-name { font-weight: 600; }
+.project-history .task-status { display: flex; gap: 7px; align-items: center; white-space: normal; font-size: 13px; }
+.project-history .task-row .task-status::before {
+  content: ''; flex: none; width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--control-line);
+}
+.project-history .task-row .task-status[data-state=running]::before { background: var(--focus); }
+.project-history .task-row .task-status[data-state=attention]::before { background: #bf711a; }
+.project-history .task-row .task-status[data-state=attention] { color: #854510; }
+.project-history .task-row .task-status[data-state=decision] { color: var(--action-hover); font-weight: 600; }
+.project-history .task-row .task-status[data-state=decision]::before { background: var(--action); }
+.project-history .task-row .task-status[data-state=applied] { color: var(--ink); font-weight: 550; }
+.project-history .task-row .task-status[data-state=applied]::before {
+  width: 9px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px;
+  border-radius: 0; transform: translateY(-1px) rotate(-45deg); background: none;
+}
+.project-history time { text-align: right; white-space: nowrap; }
+.project-history .history-toggle { width: fit-content; gap: 5px; margin-top: 6px; }
+.project-history .history-toggle[aria-expanded=true] .glyph { transform: rotate(180deg); }
+.project-history .task-empty { text-align: center; padding-block: 28px; }
+.project-history .task-empty button { color: var(--action); font-weight: 600; padding: 4px 8px; }
+.project-history .task-empty button:hover { text-decoration: underline; }
+@container history (max-width: 570px) {
+  .history-search { width: 100%; }
+  .project-history .task-row { grid-template-columns: 20px minmax(0, 1fr) minmax(90px, 33%); gap: 3px 10px; }
+  .project-history .task-symbol, .project-history .task-status { grid-row: 1 / span 2; }
+  .project-history .task-status { grid-column: 3; }
+  .project-history .task-row time { grid-column: 2; grid-row: 2; text-align: left; }
+  .project-history .task-row > svg { display: none; }
+}

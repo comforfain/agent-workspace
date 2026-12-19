@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, combineEvents, type RunEvent, type Session, type Workspace } from './api';
 
-export function useWorkspace(sessionId: string | null) {
+export function useWorkspace(sessionId: string | null, onExit: () => void) {
+  const exit = useRef(onExit);
+  exit.current = onExit;
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [connection, setConnection] = useState<'connecting' | 'online' | 'offline'>('connecting');
@@ -69,6 +71,12 @@ export function useWorkspace(sessionId: string | null) {
         if (stopped) return;
         let frame;
         try { frame = JSON.parse(message.data); } catch { return; }
+        if (frame?.type === 'workspace-exit') {
+          // 其他标签页确认了退出。不把这次断开当成网络故障。
+          stopped = true;
+          exit.current();
+          return;
+        }
         if (frame?.type === 'state') {
           void refresh();
           window.dispatchEvent(new Event('workspace-state'));
@@ -79,6 +87,10 @@ export function useWorkspace(sessionId: string | null) {
       };
       socket.onclose = () => {
         if (stopped) return;
+        // 断线后可能接入另一版工作台，不能沿用上一次连接的验收权限。
+        ++latest.current;
+        setWorkspace(current => current?.canCheckResult || current?.canSummarizeResult || current?.canStartSolo || current?.canDiscuss || current?.canChooseChatModel
+          ? {...current, canCheckResult:undefined, canSummarizeResult:undefined, canStartSolo:undefined, canDiscuss:undefined, canChooseChatModel:undefined} : current);
         setConnection('offline');
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 5000);

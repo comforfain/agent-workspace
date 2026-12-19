@@ -35,6 +35,54 @@ test('试用 Worker 首次加载与缓存重验均可编译 WASM，主页面及�
   } finally { await app.close(); db.close() }
 })
 
+test('聊天每轮独立选模型，续聊沿用各自线程，错误设置在执行前拦截', async t => {
+  const db = new Store(':memory:')
+  const calls: Array<Parameters<typeof startCodexRun>[0]> = []
+  const runtime = {name: 'fixture', installed: true, version: '0'}
+  const codexModel = {model: 'base', reasoningEffort: 'high'}
+  const agents = nativeAgents({
+    runtimes: {codex: runtime, antigravity: runtime}, codexModel,
+    models: [{model: 'base', efforts: ['high', 'low']}, {model: 'other', efforts: ['low']}],
+    startWrite: () => assert.fail('聊天不能写文件'),
+    startRun(input) {
+      calls.push(input)
+      if (!input.nativeSessionId) input.onSessionId('thread-' + calls.length)
+      return {done: Promise.resolve({ok: true, cancelled: false}), cancel() {}}
+    },
+  })
+  const app = await createApp({store: db, defaultProjectPath: process.cwd(), agents})
+  t.after(async () => { await app.close(); db.close() })
+  const post = (url: string, payload: Record<string, unknown>) => app.inject({method: 'POST', url, payload})
+  const state = (await app.inject('/api/state')).json()
+  assert.equal(state.canChooseChatModel, true)
+  const projectId = state.projects[0].id
+  const chosen = {agentId: 'codex', model: 'other', reasoningEffort: 'low'}
+  assert.equal((await post('/api/sessions', {projectId, slot: 'A', assignment: chosen})).statusCode, 400)
+  const create = async (slot: string) => (await post('/api/sessions', {projectId, slot})).json().id
+  const a = await create('A')
+  const b = await create('B')
+  const send = (id: string, assignment?: unknown) => post('/api/sessions/' + id + '/messages', {text: '请介绍项目', assignment})
+  for (const invalid of [null, [], {}, {agentId: 'codex', reasoningEffort: 'low'}, {...chosen, model: 'unknown'},
+    {...chosen, reasoningEffort: 'high'}, {...chosen, nativeSessionId: 'another'}, {...chosen, mode: 'write'}]) {
+    assert.equal((await send(a, invalid)).statusCode, 400)
+  }
+  assert.equal((await send(a, {agentId: 'antigravity'})).statusCode, 409)
+  assert.deepEqual(db.listEvents(a), [])
+  assert.equal(calls.length, 0)
+  assert.equal((await send(a, chosen)).statusCode, 202)
+  assert.equal((await send(b)).statusCode, 202)
+  assert.equal((await send(a, {...chosen, model: 'base'})).statusCode, 202)
+  assert.equal((await send(b, {agentId: 'codex', model: 'other'})).statusCode, 202)
+  assert.equal((await send(a, {agentId: 'codex'})).statusCode, 202)
+  assert.deepEqual(calls.map(call => [call.nativeSessionId, call.codexModel]), [
+    [null, {model: 'other', reasoningEffort: 'low'}],
+    [null, codexModel],
+    ['thread-1', {model: 'base', reasoningEffort: 'low'}],
+    ['thread-2', {model: 'other'}],
+    ['thread-1', codexModel],
+  ])
+})
+
 test('API、实时推送和 SQLite 共同保持两个会话的执行状态', { timeout: 12000 }, async (t) => {
   const db = new Store(':memory:')
   const cwd = await realpath(process.cwd())
@@ -95,6 +143,10 @@ test('API、实时推送和 SQLite 共同保持两个会话的执行状态', { t
   assert.equal((await post(a.id, 'first')).status, 202)
   assert.equal((await post(a.id, 'duplicate')).status, 409)
   assert.equal((await post(b.id, 'second')).status, 202)
+  const exit = await fetch(address + '/api/workspace/exit', {method:'POST',
+    headers: {origin:address, 'Content-Type':'application/json'}, body: JSON.stringify({confirm:true})})
+  assert.equal(exit.status,409)
+  assert.match((await exit.json()).error, /正在/)
   assert.equal(calls.length, 2)
   assert.equal(calls[0].cwd, cwd)
   assert.deepEqual(calls[0].codexModel, codexModel)

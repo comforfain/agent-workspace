@@ -12,11 +12,13 @@ import { createApp } from '../server/app.ts'
 import { nativeAgents } from '../server/native-adapters.ts'
 import type { startCodexRun } from '../server/native.ts'
 import { Store } from '../server/store.ts'
+import { taskKey } from '../server/task-key.ts'
 import type { Task } from '../server/task-store.ts'
 import { inProgress, type AutomaticStatus } from '../shared/automatic.ts'
 import { previewVersion, type PreviewResponse, type PreviewSource } from '../shared/preview.ts'
 
 const runtime = { name: 'fixture', installed: true, version: 'test' }
+const requestPath = (projectId: string, requestId: string) => '/api/projects/' + projectId + '/automatic-requests/' + requestId
 const answer = { choice: 'B', reason: '使用了语义化控件。', caution: '请复核窄屏布局。' }
 const component = (name: string) => 'import {useState} from "react";export default function Preview() { ' +
   'const [n,setN]=useState(0); return <button onClick={()=>setN(n+1)}>阅读计划 ' + name + ' {n}</button> }'
@@ -161,10 +163,65 @@ test('自动协作在建任务前核对全部授权和两路配置', { timeout: 
   assert.deepEqual([writes.length, reviews.length], [0, 0])
 })
 
+test('网页请求按项目和入口只读找回，重开数据库不创建任务、副本或调用助手', async t => {
+  const temp = await mkdtempDisposable(join(await realpath(tmpdir()), 'aw-auto-lookup-'))
+  const dataDir = join(temp.path, 'data')
+  const desktopRoot = join(temp.path, 'worktrees')
+  let calls = 0
+  const reject = (): never => { calls++; assert.fail('查找请求不能调用模型') }
+  const agents = nativeAgents({runtimes:{codex:runtime, antigravity:runtime}, startRun:reject, startWrite:reject})
+  async function open() {
+    const store = new Store(join(dataDir, 'workspace.sqlite'))
+    const app = await createApp({store, agents, dataDir, desktopRoot})
+    return {store, app, close:async () => { await app.close(); store.close() }}
+  }
+  let service = await open()
+  t.after(async () => { await service.close(); await temp.remove() })
+  // 原目录不可用时仍能查到已经保存的编号，不需要启动 Git 或恢复原副本。
+  const project = service.store.addProject(join(temp.path, '原项目'))
+  const other = service.store.addProject(join(temp.path, '其他项目'))
+  const requestId = randomUUID()
+  const get = (id: string, key: string = requestId) => service.app.inject(requestPath(id,key))
+  async function lookup(id: string, expected: string | null, key: string = requestId) {
+    const response = await get(id,key)
+    assert.equal(response.statusCode,200,response.body)
+    assert.equal(response.headers['cache-control'],'no-store')
+    assert.deepEqual(response.json(),{taskId:expected})
+  }
+  assert.equal((await get(randomUUID())).statusCode,404)
+  for (const invalid of ['invalid', 'AABBCCDD-1111-4222-8333-123456789abc', requestId.replaceAll('-','')]) {
+    assert.equal((await get(project.id,invalid)).statusCode,400)
+  }
+  await lookup(project.id,null)
+  assert.deepEqual(service.store.tasks.list(project.id),[])
+  const save = (id: string, key: string) => service.store.tasks.create(id,'阅读计划','制作页面','可查看','a'.repeat(40),'main',key)
+  const manual = save(project.id,taskKey('manual',project.id,requestId))
+  await lookup(project.id,null)
+  const automatic = save(project.id,taskKey('automatic',project.id,requestId))
+  await lookup(other.id,null)
+  await lookup(project.id,null,randomUUID())
+  // 即使旧数据里有编号对应另一项目的异常记录，也不能返回该任务。
+  const misplacedKey = randomUUID()
+  const misplaced = save(other.id,taskKey('automatic',project.id,misplacedKey))
+  await lookup(project.id,null,misplacedKey)
+  await lookup(project.id,automatic.id)
+  await service.close()
+  service = await open()
+  await Promise.all([lookup(project.id,automatic.id),lookup(project.id,automatic.id),lookup(other.id,null)])
+  assert.deepEqual(service.store.tasks.list(project.id),[automatic,manual])
+  assert.deepEqual(service.store.tasks.list(other.id),[misplaced])
+  assert.equal(calls,0)
+  for (const path of [project.path,other.path,desktopRoot,join(dataDir,'worktrees')]) assert.equal(existsSync(path),false)
+})
+
 test('同一授权只生成两版、检查首帧并只读点评一次，改动后建议失效', { timeout: 60_000 }, async t => {
-  const { start, post, store, projectId, waitFor, preview, writes, reviews, git, head } = await fixture(t)
+  const { app, body, start, post, store, projectId, waitFor, preview, writes, reviews, git, head } = await fixture(t)
   const id = await start()
+  assert.equal(id,taskKey('automatic',projectId,body.requestId))
   async function retry() {
+    const saved = await app.inject(requestPath(projectId,body.requestId))
+    assert.equal(saved.statusCode,200,saved.body)
+    assert.deepEqual(saved.json(),{taskId:id})
     const response = await post()
     assert.ok([200, 202].includes(response.statusCode), response.body)
     assert.equal(response.json().taskId, id)

@@ -11,7 +11,7 @@
 }
 .visual-images button {
   min-width: 0;
-  border: 1px solid #cfdfc9;
+  border: 1px solid var(--line);
   border-radius: 9px;
   padding: 7px;
   font-size: 13px;
@@ -19,7 +19,7 @@
   background: #ffffffbd;
   cursor: zoom-in;
 }
-.visual-images button:hover { border-color: #73977e; }
+.visual-images button:hover { border-color: var(--focus); }
 .visual-shot { display: block; overflow: auto; overscroll-behavior: contain; margin-top: 6px; }
 .visual-shot img { display: block; margin: auto; max-width: 100%; height: auto; }
 .visual-images button[aria-pressed=true] { grid-column: 1 / -1; cursor: zoom-out; }
@@ -30,7 +30,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
-  color: var(--green);
+  color: var(--action);
   overflow-wrap: anywhere;
 }
 .advice-conclusion > span { color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: normal; }
@@ -38,20 +38,20 @@
 .web-advice-details > summary {
   width: fit-content;
   padding: 4px 0;
-  color: var(--green);
+  color: var(--action);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 .web-advice-details > summary:hover { text-decoration: underline; }
-.web-advice-body { margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: #fffefa; }
+.web-advice-body { margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: #fff; }
 .web-advice-body p { margin: 0; white-space: pre-wrap; }
 .web-advice-body p + p { margin-top: 5px; }
 .web-advice-body strong { color: #8c4c30; }
 .web-advice-body small, .recommendation-details p span { color: var(--muted); font-size: 13px; }
 .web-advice-body small { display: block; margin-top: 8px; }
-.advice-confirm .recommendation-details { margin: 10px 0 12px; padding-top: 10px; border-top: 1px solid #cfdfc9; }
-.recommendation-details summary { font-weight: 600; cursor: pointer; color: var(--green); }
+.advice-confirm .recommendation-details { margin: 10px 0 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.recommendation-details summary { font-weight: 600; cursor: pointer; color: var(--action); }
 .recommendation-details details > summary { font-size: 13px; margin-top: 5px; }
 .recommendation-details section { margin-top: 10px; background: #ffffffa6; padding: 10px 12px; border-radius: 8px; }
 .recommendation-details p { margin: 3px 0; }

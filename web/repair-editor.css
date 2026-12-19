@@ -1,0 +1,20 @@
+.repair-picks { min-width: 0; margin: 0; padding: 0; border: 0; }
+.repair-picks legend { padding: 0; color: var(--ink); font-size: 16px; font-weight: 650; }
+.repair-picks > div {
+  display: grid; max-height: 270px; overflow: auto; margin-top: 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.repair-picks > div label {
+  display: grid; grid-template-columns: 17px max-content minmax(0,1fr); align-items: start;
+  gap: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6; font-weight: 400;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.repair-picks > div label + label { border-top: 1px solid var(--line); }
+.repair-picks input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--action); }
+.repair-source { padding: 1px 7px; color: var(--action-hover); background: var(--soft); font-size: 12px; border-radius: 5px; }
+.repair-picks label:has(input:not(:checked)), .repair-picks:disabled label { color: var(--muted); }
+.repair-picks:disabled label { cursor: default; }
+.repair-picks:not(:disabled) label:hover { background: var(--surface); }
+.repair-length { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: -6px; }
+.repair-length span, .repair-length button { color: var(--muted); font-size: 13px; }
+.repair-length button { background: transparent; color: var(--action); border: none; text-decoration: underline; padding: 0; }

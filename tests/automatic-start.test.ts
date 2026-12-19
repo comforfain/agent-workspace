@@ -3,10 +3,12 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentInfo } from '../shared/agents.ts'
+import type { AutomaticAssignments } from '../shared/automatic-plan.ts'
 import { loadComponent } from './render-component.ts'
 
 const { AutomaticStart, appendGoal, automaticAttempt, AgentContext } =
   await loadComponent<typeof import('./automatic-start-components.ts')>('tests/automatic-start-components.ts')
+const { automaticPermission } = await loadComponent<typeof import('../web/automatic-start.tsx')>('web/automatic-start.tsx')
 const agent: AgentInfo = {
   id: 'fixture', name: '本机引擎', installed: true, version: null,
   defaultModel: {model: 'test-model', reasoningEffort: 'medium'}, models: [{model: 'other-model', efforts: ['low']}],
@@ -14,19 +16,22 @@ const agent: AgentInfo = {
     resume: false, interactiveApproval: false},
 }
 
-function render(initialGoal?: string, storedGoal?: string, attemptedGoal?: string) {
+const assignments = { A: {agentId: agent.id}, B: {agentId: agent.id} }
+const otherModel = {...assignments, B: {agentId: agent.id, model: 'other-model', reasoningEffort:'low'}}
+
+function render(initialGoal?: string, storedGoal?: string, attemptedGoal?: string, config = agent, previousModels: AutomaticAssignments = assignments) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
-  const assignments = { A: {agentId: agent.id}, B: {agentId: agent.id} }
   // 离线模拟当前项目的草稿。即使存储中混入旧授权，也必须重新确认。
   const saved = storedGoal === undefined ? null : JSON.stringify({
     goal: storedGoal, assignments, confirmPipeline: true, confirmRepair: true,
-    attempt: attemptedGoal && automaticAttempt(attemptedGoal, assignments),
+    attempt: attemptedGoal && automaticAttempt(attemptedGoal, previousModels),
+    confirmedNew: automaticAttempt(storedGoal, assignments).input,
   })
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
     getItem: (key: string) => key === 'agent-workspace.task.demo.automatic' ? saved : null,
   } })
   try {
-    return renderToStaticMarkup(createElement(AgentContext.Provider, {value: {agents: [agent], defaultAgentId: agent.id}},
+    return renderToStaticMarkup(createElement(AgentContext.Provider, {value: {agents: [config], defaultAgentId: config.id}},
       createElement(AutomaticStart, {
         project: {id: 'demo', name: '示例', path: 'demo'}, initialGoal, onCreated: () => assert.fail('不得自动创建任务'),
       })))
@@ -63,11 +68,65 @@ test('本机计划显示真实模型及评审依据，最终执行须单独点�
   assert.doesNotMatch(html, /<script>|<form|type="submit"|<textarea|<input[^>]+checked/)
 })
 
-test('只有相同需求和模型才显示找回提示，不继承旧授权', () => {
-  const retry = render('页面一', '页面一', ' 页面一 ')
-  assert.match(retry, /同一需求和模型重试只会打开原任务/)
-  assert.doesNotMatch(retry, /<input[^>]+checked/)
-  assert.doesNotMatch(render('页面二', '页面二', '页面一'), /重试只会打开原任务/)
+test('编辑和确认页都只读核对上次提交，模型不可用时也能找回，不继承旧授权', () => {
+  for (const retry of [render(undefined, '页面一', ' 页面一 '), render('页面一', '页面一', ' 页面一 '),
+    render(undefined, '页面二', '页面一', {...agent, unavailableModels:['test-model']})]) {
+    assert.match(retry, /正在核对上次提交，只查任务记录，不会启动助手/)
+    assert.doesNotMatch(retry, /<input[^>]+checked|另建任务|重试只会打开原任务/)
+  }
+})
+
+test('回执未收到后改需求或模型，需重新核对另建，恢复草稿不沿用确认', () => {
+  for (const html of [render('页面二', '页面二', '页面一'), render('页面一', '页面一', '页面一', agent, otherModel)]) {
+    assert.match(html, /正在核对上次提交.*另建任务并启动会再次使用 AI 额度/)
+    assert.match(html, /<input type="checkbox" autoComplete="off" aria-describedby="automatic-new-warning".*确认按当前需求和模型另建任务/i)
+    assert.match(html, /<button type="button" class="primary"[^>]*disabled[^>]*>确认并开始/)
+    assert.doesNotMatch(html, /<input[^>]+checked|未收到任务编号|重试只会打开原任务/)
+  }
+})
+
+test('直接启动和加入队列共用另建确认，确认只匹配当前需求和模型，原编号仍能找回', () => {
+  const attempt = automaticAttempt('页面一', assignments)
+  const found = {kind:'found',taskId: crypto.randomUUID()} as const
+  const damaged = {...attempt,requestId:'wrong'}
+  const unknown = automaticPermission('页面一', assignments, damaged)
+  assert.ok(!unknown.canStart && !unknown.canQueue && !unknown.retrying)
+  assert.notEqual(automaticAttempt('页面一', assignments, damaged).requestId,damaged.requestId)
+  const first = automaticPermission('页面一', assignments)
+  assert.ok(first.canStart && first.canQueue && !first.separate)
+  for (const [goal, models] of [['页面二', assignments], ['页面一', otherModel]] as const) {
+    const pending = automaticPermission(goal, models, attempt)
+    assert.ok(pending.separate && !pending.retrying && !pending.canStart && !pending.canQueue)
+    const confirmed = automaticPermission(goal, models, attempt, pending.separate, found)
+    assert.ok(confirmed.canStart && confirmed.canQueue)
+    const changed = automaticPermission('页面三', models, attempt, pending.separate, found)
+    assert.ok(!changed.canStart && !changed.canQueue)
+    const original = automaticPermission(' 页面一 ', assignments, attempt, pending.separate, {kind:'missing'})
+    assert.ok(original.retrying && original.canStart && !original.canQueue && !original.separate)
+    assert.equal(automaticAttempt('页面一', assignments, attempt).requestId, attempt.requestId)
+    const restored = automaticPermission(goal, models, attempt, original.separate)
+    assert.ok(!restored.canStart && !restored.canQueue)
+  }
+})
+
+test('只有明确查不到时才能确认沿用原编号启动，其他状态仅可核对或打开，不能入队', () => {
+  const attempt = automaticAttempt('页面一', assignments)
+  for (const lookup of [undefined, {kind:'checking'}, {kind:'found',taskId:crypto.randomUUID()},
+    {kind:'failed'}, {kind:'invalid'}, {kind:'missing'}] as const) {
+    const permission = automaticPermission('页面一', assignments, attempt, undefined, lookup)
+    assert.ok(permission.retrying && !permission.canQueue)
+    assert.equal(permission.canStart, lookup?.kind === 'missing')
+  }
+  const changed = automaticPermission('页面二', assignments, attempt)
+  assert.equal(automaticPermission('页面二', assignments, attempt, changed.separate, {kind:'checking'}).canStart, false)
+})
+
+test('网页草稿保留原搭配，可以恢复推荐，默认点评被拒时直接说明原因', () => {
+  const original = render('新页面', '新页面')
+  assert.match(original, /<b>A<\/b>test-model.*<b>B<\/b>test-model.*同一型号.*恢复推荐/)
+  const denied = render('新页面', '新页面', undefined, {...agent, unavailableModels: ['test-model']})
+  assert.match(denied, /负责点评的默认模型 test-model 暂时用不了.*disabled="">确认并开始/)
+  assert.doesNotMatch(denied, /调整模型|恢复推荐|换用推荐搭配|<select/)
 })
 
 test('空协作草稿可直接带入需求，仍可返回修改，授权必须手动勾选', () => {

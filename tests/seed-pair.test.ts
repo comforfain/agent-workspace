@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {captureSnapshot, snapshotHash, type CandidateSnapshot} from '../server/competition-diff.ts'
-import {seedPair, validateSeed} from '../server/seed-pair.ts'
+import {replayFreshCopy,seedPair,validateReplay,validateSeed} from '../server/seed-pair.ts'
 import {ensureWorktree, git, inspectBase, workspacePlan} from '../server/worktrees.ts'
 
 type Entry = CandidateSnapshot['files'][number]
@@ -48,6 +48,20 @@ async function setup(root: string) {
   await ensureWorktree(project, base, plan)
   return {project, base, plan}
 }
+
+test('重建时忽略规则不能阻止已跟踪文件恢复，也不能放行被忽略的新增文件', {timeout:60000}, async () => {
+  await using tmp = await mkdtempDisposable(join(await realpath(tmpdir()),'sp-'))
+  const {project, base, plan} = await setup(tmp.path)
+  await writeFile(join(project,'.git','info','exclude'),'first.txt\n')
+  const change = file('first.txt','restored','modified')
+  await assert.rejects(replayFreshCopy(project,plan,seed([change,file('skip/ignored')],base)),/忽略/)
+  assert.equal(await readFile(join(plan.path,'first.txt'),'utf8'),'old')
+  const snapshot = seed([change],base)
+  await validateReplay(project,snapshot)
+  await replayFreshCopy(project,plan,snapshot)
+  assert.deepEqual(await captureSnapshot(project,plan,base),snapshot)
+  assert.equal(await readFile(join(project,'first.txt'),'utf8'),'old')
+})
 
 test('新 A 继承完整改动，源 B 和原项目保留，已改过的新副本不会被覆盖', {timeout:60000}, async () => {
   await using tmp = await mkdtempDisposable(join(await realpath(tmpdir()),'sp-'))

@@ -1,0 +1,43 @@
+.resume-writer {
+  container: resume-writer / inline-size;
+  margin: 16px 0 10px; padding: 14px 16px; border-radius: 12px;
+  background: var(--soft); border: 1px solid var(--action-line); color: var(--ink);
+}
+.resume-writer-heading, .resume-writer-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px;
+}
+.resume-writer-heading > div, .resume-writer-actions > :first-child { flex: 1 1 280px; }
+.resume-writer button { margin-left: auto; }
+.resume-writer-heading button + button { margin-left: 0; }
+.resume-writer strong { font-size: 15px; color: var(--ink); }
+.resume-writer p { margin: 0; }
+.resume-writer-heading p, .resume-writer-body, .resume-writer-actions {
+  font-size: 13px; color: var(--text); line-height: 1.7;
+}
+.resume-writer-body, .resume-writer-models {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+}
+.resume-writer-body, .resume-writer .resume-writer-loading { margin-top: 14px; }
+.resume-writer-list {
+  margin-top: 8px; max-height: 340px; overflow: auto; background: white;
+  border: 1px solid var(--line); border-radius: 10px; color: var(--ink);
+}
+.resume-writer-list details + details { border-top: 1px solid var(--line); }
+.resume-writer-list summary { padding: 8px 12px; cursor: pointer; overflow-wrap: anywhere; }
+.resume-writer-list summary span { margin-right: 8px; font-weight: 600; color: var(--action); }
+.resume-writer-list summary span[data-deleted=true] { color: #a23f31; }
+.resume-writer-list pre {
+  margin: 0; padding: 12px 16px; overflow: auto; font-size: 12px;
+  background: var(--paper); tab-size: 2; line-height: 1.6;
+}
+.resume-writer-list .warning { padding: 0 12px 10px; }
+.resume-writer-actions { border-top: 1px solid var(--action-line); padding-top: 12px; }
+.resume-writer-actions [role=alert] { color: #80481f; }
+.resume-writer > div > .resume-writer-actions { margin-top: 12px; }
+.resume-writer-actions button { font-size: 14px; }
+@container resume-writer (min-width: 580px) {
+  .resume-writer-models[data-solo=false] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .resume-writer-models[data-solo=true] .agent-picker { grid-template-columns: 1fr 1.55fr 1fr; }
+  .resume-writer-models[data-solo=true] .agent-picker label { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .resume-writer-models[data-solo=true] .agent-picker p { grid-column: 1 / -1; }
+}

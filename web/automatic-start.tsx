@@ -1,12 +1,15 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import type { AgentSelection } from '../shared/agents';
-import { automaticAssignments, type AutomaticAssignments } from '../shared/automatic-plan';
-import { AgentContext, AgentPicker, configuredModel, ModelHint, modelLabel, useAssignment } from './agents';
-import { api, type Project } from './api';
+import { modelBlocked, type AgentSelection } from '../shared/agents';
+import type { AutomaticAssignments } from '../shared/automatic-plan';
+import { AgentContext, configuredModel, modelLabel, type useAssignment } from './agents';
+import { TeamAdvice, TeamPickers, useTeam } from './team-models';
+import type { Project } from './api';
+import { AutomaticRecovery, useAutomaticRecovery } from './automatic-recovery';
+import { validRequestId } from './manual-request';
 import { TaskMonitor } from './use-task-notices';
 import { QueueContext, QueueShortcut } from './queue-workspace';
 import { callLimits, pendingItem, queueCalls } from './task-queue';
-import { queueBinding } from './queue-api';
+import { expectedTaskId, queueBinding, QueueRejected, submitAutomatic } from './queue-api';
 import { useProjectReady } from './project-ready';
 import './automatic-start.css';
 
@@ -42,8 +45,8 @@ function Icon({name}: {name: keyof typeof symbols}) {
 
 function PageSketch() {
   return <svg className="automatic-sketch" aria-hidden="true" viewBox="0 0 168 88" fill="none"
-    stroke="#275745" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    <ellipse cx="85" cy="78" rx="59" ry="5" fill="#e5ebe4" stroke="none"/>
+    stroke="#283a62" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <ellipse cx="85" cy="78" rx="59" ry="5" fill="#e5eaf3" stroke="none"/>
     <g transform="rotate(9 108 41)">
       <rect x="70" y="11" width="72" height="55" rx="6" fill="#ffebd9"/>
       <path d="M71 23h70m-25-6h17"/>
@@ -51,15 +54,15 @@ function PageSketch() {
       <path d="M98 54q15-19 28 0m-23 5h27"/>
     </g>
     <g transform="rotate(-7 61 46)">
-      <rect x="24" y="20" width="79" height="56" rx="6" fill="#84baa1"/>
+      <rect x="24" y="20" width="79" height="56" rx="6" fill="#91a6d5"/>
       <rect x="21" y="16" width="79" height="56" rx="6" fill="#fffef9"/>
       <path d="M22 29h77"/>
       <path d="M29 22.5h.1m5 0h.1m5 0h.1" strokeWidth="2.6"/>
-      <rect x="30" y="37" width="26" height="25" rx="3" fill="#c4e5d1" stroke="none"/>
-      <path d="M30 57l8-9 6 6 5-4 7 7v2q0 3-3 3H33q-3 0-3-3Z" fill="#408669" stroke="none"/>
+      <rect x="30" y="37" width="26" height="25" rx="3" fill="#dce6ff" stroke="none"/>
+      <path d="M30 57l8-9 6 6 5-4 7 7v2q0 3-3 3H33q-3 0-3-3Z" fill="#5369aa" stroke="none"/>
       <circle cx="48" cy="44" r="3" fill="#eb8047" stroke="none"/>
       <path d="M64 39h26m-26 7h19"/>
-      <rect x="64" y="54" width="15" height="6" rx="3" fill="#17624d" stroke="none"/>
+      <rect x="64" y="54" width="15" height="6" rx="3" fill="#354a91" stroke="none"/>
     </g>
     <path d="m93 50 24 10-10 3-4 11Z" fill="#eb8047" stroke="#fff" strokeWidth="5"/>
     <path d="m93 50 24 10-10 3-4 11Z" fill="#eb8047"/>
@@ -73,11 +76,16 @@ function validSelection(value?: AgentSelection) {
     && (value.reasoningEffort === undefined || typeof value.reasoningEffort === 'string');
 }
 
+const temporary = new Map<string, Draft | null>();
+
 function readDraft(key: string): Draft {
+  if (temporary.has(key)) return temporary.get(key) ?? {goal: ''};
   try {
     const draft = JSON.parse(sessionStorage.getItem(key) ?? 'null');
-    if (typeof draft?.goal === 'string' && validSelection(draft.assignments?.A) && validSelection(draft.assignments?.B)) {
-      return draft;
+    if (typeof draft?.goal === 'string') {
+      const assignments = validSelection(draft.assignments?.A) && validSelection(draft.assignments?.B)
+        ? draft.assignments : undefined;
+      return {goal: draft.goal, assignments, attempt: draft.attempt};
     }
   } catch { /* 存储不可用或草稿损坏时仍可新建任务。 */ }
   return {goal: ''};
@@ -87,7 +95,12 @@ function saveDraft(key: string, draft?: Draft) {
   try {
     if (draft) sessionStorage.setItem(key, JSON.stringify(draft));
     else sessionStorage.removeItem(key);
-  } catch { /* 当前页面仍持有草稿和重试编号。 */ }
+    temporary.delete(key);
+    return true;
+  } catch {
+    temporary.set(key, draft ?? null);
+    return false;
+  }
 }
 
 function attemptInput(goal: string, assignments: AutomaticAssignments) {
@@ -98,8 +111,19 @@ function attemptInput(goal: string, assignments: AutomaticAssignments) {
 // 额外授权不参与编号计算。若回执丢失，改变勾选再提交也只找回原任务，不能追加授权或重复计费。
 export function automaticAttempt(goal: string, assignments: AutomaticAssignments, previous?: Attempt): Attempt {
   const input = attemptInput(goal, assignments);
-  if (previous?.input === input && typeof previous.requestId === 'string') return previous;
+  if (previous?.input === input && validRequestId(previous.requestId)) return previous;
   return {input, requestId: crypto.randomUUID()};
+}
+
+// 上次没有拿到任务编号时，同一方案可以用原编号重试。入队一定会产生新编号。
+export function automaticPermission(goal: string, assignments: AutomaticAssignments, previous?: Attempt,
+  confirmed?: string, checked?: ReturnType<typeof useAutomaticRecovery>['lookup']) {
+  const input = previous && attemptInput(goal, assignments);
+  const retrying = !!previous && previous.input === input && validRequestId(previous.requestId);
+  const separate = retrying ? undefined : input;
+  const canStart = !previous || (retrying ? checked?.kind === 'missing' :
+    !!checked && checked.kind !== 'checking' && confirmed === separate);
+  return {retrying, separate, canStart, canQueue: canStart && !retrying};
 }
 
 export function AutomaticScope({pipeline, repair}: {pipeline: boolean; repair: boolean}) {
@@ -143,7 +167,6 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
   const queue = useContext(QueueContext);
   const directory = useContext(AgentContext);
   const reviewer = directory?.agents.find(item => item.id === directory.defaultAgentId);
-  const plan = directory && automaticAssignments(directory.agents, directory.defaultAgentId);
   const key = 'agent-workspace.task.' + project.id + '.automatic';
   const [draft] = useState(() => readDraft(key));
   const [incoming, setIncoming] = useState(() => initialGoal?.trim() ? initialGoal : '');
@@ -158,21 +181,27 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
   // 仅本次表单可以授权额外调用，恢复草稿时需要重新勾选。
   const [confirmRepair, setConfirmRepair] = useState(false);
   const [confirmPipeline, setConfirmPipeline] = useState(false);
-  const first = useAssignment(draft.assignments?.A ?? plan?.A);
-  const second = useAssignment(draft.assignments?.B ?? plan?.B);
+  const team = useTeam('automatic', {draft: draft.assignments});
+  const {first, second, plan} = team;
   const [attempt, setAttempt] = useState(draft.attempt);
+  const [confirmedNew, setConfirmedNew] = useState<string>();
   const locked = useRef(false);
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [volatile, setVolatile] = useState(() => temporary.has(key));
+  const {lookup, recheck} = useAutomaticRecovery(project.id, attempt, busy);
   const preparation = useProjectReady(project, reviewing);
-  const ready = reviewing && validGoal && plan && first.allowed && second.allowed && preparation.ready;
+  const ready = reviewing && validGoal && team.allowed && preparation.ready;
   const assignments = {A: first.value, B: second.value};
-  const retrying = attempt && attempt.input === attemptInput(goal, assignments);
+  const {retrying, separate, canStart, canQueue} = automaticPermission(goal, assignments, attempt, confirmedNew, lookup);
   const blocked = queue && (queue.state.mode === 'running' || pendingItem(queue.state)?.status === 'uncertain');
 
+  // 确认只适用于眼前的需求和模型。返回原方案又切回来，也需要重新勾选。
+  useEffect(() => { setConfirmedNew(undefined); }, [separate, reviewing, lookup?.kind]);
+
   function enqueue() {
-    if (!queue || !ready || !directory || !reviewer || blocked || retrying || locked.current) return;
+    if (!queue || !ready || !directory || !reviewer || blocked || !canQueue || locked.current) return;
     const binding = queueBinding({...directory, projects: [project]}, project.id, assignments);
     if (!binding) { setError('项目或模型不可用，请重新检查协作计划。'); return; }
     const added = queue.runner.add({
@@ -218,11 +247,11 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
     return () => { mounted.current = false; };
   }, []);
   useEffect(() => {
-    saveDraft(key, goal ? {goal, assignments: {A: first.value, B: second.value}, attempt} : undefined);
+    setVolatile(!saveDraft(key, goal || attempt ? {goal, assignments: {A: first.value, B: second.value}, attempt} : undefined));
   }, [key, goal, first.value, second.value, attempt]);
 
   async function start() {
-    if (!ready || locked.current) return;
+    if (!ready || !canStart || locked.current) return;
     locked.current = true;
     setBusy(true);
     setError('');
@@ -230,23 +259,23 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
       const next = automaticAttempt(goal, assignments, attempt);
       setAttempt(next);
       saveDraft(key, {goal, assignments, attempt: next});
-      const result = await api<{taskId: string}>(`/projects/${encodeURIComponent(project.id)}/automatic`, {
-        requestId: next.requestId, goal: goal.trim(), assignments,
-        confirmWorkspaces: true, confirmWrite: true, confirmCheck: true, confirmAdvice: true, confirmRepair,
-        ...(confirmPipeline && {confirmPipeline: true}),
-      });
-      if (!result?.taskId) throw new Error('未收到任务编号，已保留需求，请重试。');
-      monitor?.discover(result.taskId, project.id);
+      const taskId = await expectedTaskId(project.id, next.requestId);
+      if (!mounted.current) return;
+      await submitAutomatic({id: next.requestId, projectId: project.id, goal: goal.trim(), assignments,
+        repair: confirmRepair, pipeline: confirmPipeline}, taskId);
+      monitor?.discover(taskId, project.id);
       // 切走项目后，旧请求不能清除新草稿或把用户带回旧项目。
       if (!mounted.current) return;
       setAttempt(undefined);
       saveDraft(key);
       setIncoming('');
       setGoal('');
-      onCreated(result.taskId);
+      onCreated(taskId);
     } catch (reason) {
       if (mounted.current) {
-        setError(reason instanceof Error ? reason.message : '启动失败，已保留需求，请重试。');
+        // 即使用同一编号再次提交，也要重新查询，不能沿用提交前的空结果。
+        setError(reason instanceof QueueRejected ? reason.message : '');
+        recheck();
         preparation.refresh();
       }
     } finally {
@@ -259,11 +288,22 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
     }
   }
 
+  const recovery = <>
+    {lookup && <AutomaticRecovery lookup={lookup} same={retrying} disabled={preparation.saving} recheck={recheck}
+      open={id => {
+        if (locked.current || preparation.saving) return;
+        if (retrying && !pending) saveDraft(key);
+        onCreated(id);
+      }}/>}
+    {volatile && attempt && <p className="warning" role="alert">浏览器无法保存提交编号。请勿刷新，刷新后需到「任务列表」核对。</p>}
+  </>;
   const models = <>
     <span><b>A</b>{modelName(first)}</span>
     <span><b>B</b>{modelName(second)}</span>
   </>;
-  const unavailable = !plan && <p className="warning" role="alert">请检查本机配置。做网页的助手需要能写文件，负责比较的默认助手需要能只读查看文件。两者都要能随时停止。</p>;
+  const unavailable = !plan && <p className="warning" role="alert">{reviewer && modelBlocked(reviewer)
+    ? '负责点评的默认模型 ' + reviewer.defaultModel?.model + ' 暂时用不了。请先换一个可用的默认模型，再开始做网页。'
+    : '请检查本机配置。做网页的助手需要能写文件，负责比较的默认助手需要能只读查看文件。两者都要能随时停止。'}</p>;
 
   if (!reviewing) return <form className="task-form automatic-start" aria-label="自动协作" onSubmit={event => {
     event.preventDefault();
@@ -272,10 +312,11 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
     <div className="automatic-heading">
       <div>
         <h2><label htmlFor="automatic-goal">你想做一个什么样的网页？</label></h2>
-        <p id="automatic-checks">两位助手各做一版，工作台试用后由 AI 推荐。想改已有程序，点下方的「修改项目」。</p>
+        <p id="automatic-checks">两位助手各做一版，工作台试用后由 AI 推荐。要改已有程序，请回到任务列表点「修改项目」。</p>
       </div>
       <PageSketch/>
     </div>
+    {recovery}
     {queue && queue.state.items.length > 0 && <div className="queue-strip">
       <div role="status">{queue.state.mode === 'draft' ? '已加入队列，尚未启动。可继续添加需求。' :
         queue.state.mode === 'running' ? '正在依次执行，完成后会汇总通知。' :
@@ -355,13 +396,10 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
               <span className="automatic-settings"><Icon name="settings"/>调整模型<Icon name="down"/></span>
             </summary>
             <div className="automatic-pickers">
-              <div className="worktree-grid agent-pair">
-                <AgentPicker slot="A" selection={first} busy={busy}/>
-                <AgentPicker slot="B" selection={second} busy={busy}/>
-              </div>
-              <ModelHint/>
+              <TeamPickers team={team} busy={busy}/>
             </div>
           </details>}
+          {plan && <TeamAdvice team={team} busy={busy}/>}
         </div>
       </li>
       <li>
@@ -383,7 +421,6 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
         </div>
       </li>}
     </ol>
-    {plan && (!first.allowed || !second.allowed) && <p className="warning" role="alert">上次选择的模型已不可用，请展开「调整模型」重新选择。</p>}
     <div className="automatic-actions">
       <div className="automatic-options">
         <label className="automatic-option">
@@ -403,8 +440,16 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
         <p id="automatic-privacy">需求和代码改动会发送给模型，请勿输入敏感信息。{confirmPipeline && '还会发送网页预览的源代码、点评和排版统计。'}AI 只改副本，原项目保持原样。最后由你决定用哪版。</p>
         {!preparation.ready && <p>如果上方提示保存项目，请先按提示保存当前版本。</p>}
       </div>
-      {retrying && !busy && <p className="quiet">若上次已创建任务，用同一需求和模型重试只会打开原任务，完整协作和修复选项仍按首次确认执行。</p>}
-      {error && <p className="warning" role="alert">{error}</p>}
+      {recovery}
+      {separate && <div className="warning"><div>
+        <p id="automatic-new-warning" role="status">当前需求或模型与上次不同。另建任务并启动会再次使用 AI 额度。</p>
+        <label className="automatic-option">
+          <input type="checkbox" autoComplete="off" aria-describedby="automatic-new-warning" checked={confirmedNew === separate}
+            disabled={busy || !plan || lookup?.kind === 'checking'} onChange={event => setConfirmedNew(event.target.checked ? separate : undefined)}/>
+          <span>确认按当前需求和模型另建任务</span>
+        </label>
+      </div></div>}
+      {error && lookup?.kind !== 'found' && <p className="warning" role="alert">{error}</p>}
       {queue && !retrying && <div className="queue-plan-note">
         {blocked ? <>请先处理当前队列，再添加新需求。<QueueShortcut/></>
           : <>加入队列只保存本项计划，确认启动队列后才会发送。{queue.state.mode === 'done' && '新队列会替换上轮列表，已有结果仍保留在项目任务中。'}</>}
@@ -412,9 +457,9 @@ export function AutomaticStart({project, initialGoal, onCreated}: StartProps) {
       <AutomaticScope pipeline={confirmPipeline} repair={confirmRepair}/>
       <div className="queue-plan-actions">
       {queue && !blocked && !retrying && <button type="button" className="secondary queue-add"
-        disabled={busy || !ready} onClick={enqueue}><Icon name="calendar"/>加入队列</button>}
-      <button type="button" className="primary" onClick={() => void start()} aria-describedby={confirmRepair ? 'automatic-privacy automatic-consent automatic-repair-note' : 'automatic-privacy automatic-consent'}
-        disabled={busy || !ready}>{busy ? '正在启动…' : confirmPipeline ? '确认并开始完整协作' : '确认并开始'}<Icon name="arrow"/></button>
+        disabled={busy || !ready || !canQueue} onClick={enqueue}><Icon name="calendar"/>加入队列</button>}
+      {!(retrying && lookup?.kind === 'found') && <button type="button" className="primary" onClick={() => void start()} aria-describedby={confirmRepair ? 'automatic-privacy automatic-consent automatic-repair-note' : 'automatic-privacy automatic-consent'}
+        disabled={busy || !ready || !canStart}>{busy ? '正在启动…' : confirmPipeline ? '确认并开始完整协作' : '确认并开始'}<Icon name="arrow"/></button>}
       </div>
     </div>
   </section>;

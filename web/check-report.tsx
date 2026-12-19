@@ -1,11 +1,14 @@
+import type { Ref } from 'react';
 import { hasFailures, notVerified, recommendChecks, type LocalReport } from '../shared/local-checks';
 import type { TestInventory } from '../shared/test-inventory';
 import { TestCoverage } from './test-coverage';
+import { checkDetail, checkStatus, inspectionSummary } from './inspection-summary';
 import './check-report.css';
 
 type Item = LocalReport['checks'][number];
 type Props = {
   reports: LocalReport[];
+  overview?: boolean;
   applied?: boolean;
   testInventory?: TestInventory;
   supplemented?: boolean;
@@ -17,20 +20,10 @@ type Props = {
 const statusText = {pass: '通过', fail: '没通过', skip: '没测到'};
 const priority = {fail: 0, skip: 1, pass: 2};
 
-function recap(previous: LocalReport, current: LocalReport) {
-  const issues = previous.checks.filter(item => item.status === 'fail');
-  if (!issues.length) return '修改后又检查了一遍。';
-  // 同一检查可能用于多个文件。改名、没测到和缺少记录都不能算作已修好。
-  const key = (item: Item) => JSON.stringify([item.file, item.id]);
-  const latest = new Map(current.checks.map(item => [key(item), item.status]));
-  const counts = {pass: 0, fail: 0, skip: 0};
-  for (const item of issues) counts[latest.get(key(item)) ?? 'skip']++;
-  const results = [
-    counts.pass && counts.pass + ' 项通过',
-    counts.fail && counts.fail + ' 项仍有问题',
-    counts.skip && counts.skip + ' 项没测到',
-  ];
-  return '上次没通过的 ' + issues.length + ' 项，这次有 ' + results.filter(Boolean).join('，') + '。';
+// 推荐、明细和历史记录按同一口径显示，保留服务端的原始检查结果。
+function displayChecks(checks: Item[]) {
+  if (checks.every(item => item.status === checkStatus(item))) return checks;
+  return checks.map(item => ({...item, status: checkStatus(item), detail: checkDetail(item)}));
 }
 
 function Checklist({checks, title}: {checks: Item[]; title: string}) {
@@ -49,15 +42,18 @@ function Checklist({checks, title}: {checks: Item[]; title: string}) {
   </ul>;
 }
 
-function ReportRow({report, previous}: {report: LocalReport; previous?: LocalReport}) {
-  const {checks, slot} = report;
+export function ReportRow({report, previous, label, detailsRef}: {
+  report: LocalReport; previous?: LocalReport; label?: string; detailsRef?: Ref<HTMLDetailsElement>;
+}) {
+  const {slot} = report;
+  const checks = displayChecks(report.checks);
   const counts = {pass: 0, fail: 0, skip: 0};
   for (const item of checks) counts[item.status]++;
   const attention = checks.find(item => item.status === 'fail') ?? checks.find(item => item.status === 'skip');
-  const name = '方案 ' + slot;
+  const name = label ?? '方案 ' + slot;
   return <div className="check-row">
-    {previous && <p className="check-recap">{name} · {recap(previous, report)}</p>}
-    <details>
+    {previous && <p className="check-recap">{name} · {inspectionSummary(report,previous).followUp ?? '修改后又检查了一遍。'}</p>}
+    <details ref={detailsRef} data-slot={slot}>
       <summary>
         <strong>{name}</strong>
         {(['pass', 'fail', 'skip'] as const).map(status => counts[status] > 0 &&
@@ -71,14 +67,15 @@ function ReportRow({report, previous}: {report: LocalReport; previous?: LocalRep
       <Checklist checks={checks} title={name + ' 的检查结果'}/>
       {previous && <details className="check-previous">
         <summary>查看上次的结果</summary>
-        <Checklist checks={previous.checks} title={name + ' 上次的检查结果'}/>
+        <Checklist checks={displayChecks(previous.checks)} title={name + ' 上次的检查结果'}/>
       </details>}
     </details>
   </div>;
 }
 
-export function CheckReport({reports, previous, priorReports, review, applied, testInventory, supplemented, pageChecks}: Props) {
-  if (!reports.length) return null;
+export function CheckReport({reports: original, previous, priorReports, review, applied, testInventory, supplemented, pageChecks, overview}: Props) {
+  if (!original.length) return null;
+  const reports = original.map(report => ({...report, checks: displayChecks(report.checks)}));
   const result = recommendChecks(reports, review, testInventory);
   if ((supplemented || pageChecks && (!testInventory || testInventory.status === 'complete')) && (!review || review === 'pass')) {
     // 项目补测另有结论。这里仅概括工作台自己做过的检查，不据此推荐使用哪一版。
@@ -95,15 +92,17 @@ export function CheckReport({reports, previous, priorReports, review, applied, t
   }
   const operationsPassed = !supplemented && applied && testInventory && testInventory.status !== 'complete' &&
     recommendChecks(reports, review).tone === 'ok';
-  return <section className="check-report" aria-label="自动检查结果" data-tone={result.tone}>
-    <div role="status" className="check-verdict">
+  return <section className="check-report" aria-label="自动检查结果" data-tone={overview ? 'neutral' : result.tone}>
+    {overview ? <div className="check-verdict"><strong>之前的本机检查</strong>
+      <p>选中方案后，还能看到这版的补测结果。</p>
+    </div> : <div role="status" className="check-verdict">
       <span>自动检查</span>
       <strong>{!applied ? result.headline : reports.some(hasFailures) ? '已用的这版还有问题，建议先修复' :
         operationsPassed ? '试过的操作都正常，项目自带的测试还要单独确认' :
         result.tone === 'ok' ? '已用的这版，试过的操作都正常' : '已用的这版还有需要确认的地方'}</strong>
       <p>{applied ? '检查的是当时用到原项目的方案 ' + reports[0].slot + '。之后的改动不在这次检查里。' : result.detail}</p>
-    </div>
-    <TestCoverage inventory={testInventory} result supplemented={supplemented}/>
+    </div>}
+    {!overview && <TestCoverage inventory={testInventory} result supplemented={supplemented}/>}
     {reports.map(report => {
       const prior = priorReports?.find(item => item.slot === report.slot) ?? previous;
       const compare = prior?.slot === report.slot && prior.version === report.version &&

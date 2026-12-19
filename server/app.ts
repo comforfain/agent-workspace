@@ -1,23 +1,30 @@
-import { realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
 import type { IncomingHttpHeaders } from 'node:http'
+import type { Socket } from 'node:net'
 import Fastify from 'fastify'
 import send from '@fastify/send'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { AgentRegistry } from './agents.ts'
+import type { AgentEvent, AgentRegistry } from './agents.ts'
+import { startDiscussion } from './chat-discussion.ts'
+import type { ProjectFolderPicker } from './project-folder-picker.ts'
+import { createProject, projectDirectory, registerEmptyProject } from './project-directories.ts'
+import { registerProjectManagement } from './project-management.ts'
+import type { ProjectOpener } from './project-location.ts'
+import { inProgress } from '../shared/automatic.ts'
 import type { EnvironmentProbes } from './project-environment.ts'
 import { registerCompetition } from './competition.ts'
 import { Scheduler } from './scheduler.ts'
 import type { VisualCapture } from './visual-capture.ts'
 import type { LayoutMeasure } from './layout-analysis.ts'
-import type { Store } from './store.ts'
+import { discussionPrefix, type Slot, type Store } from './store.ts'
 import { httpError, inputString } from './http-input.ts'
 import { registerTaskRoutes, resolveTaskRun } from './task-routes.ts'
 
 interface AppOptions {
   store: Store
-  defaultProjectPath: string
+  defaultProjectPath?: string
+  pickFolder?: ProjectFolderPicker
+  openFolder?: ProjectOpener
   agents: AgentRegistry
   staticRoot?: string
   dataDir?: string
@@ -34,24 +41,29 @@ function localRequest(headers: IncomingHttpHeaders): boolean {
   return headers.origin === undefined || headers.origin === 'http://' + host
 }
 
-async function projectDirectory(value: string) {
-  if (!isAbsolute(value)) throw httpError(400, '请提供项目目录的绝对路径。')
-  try {
-    const path = await realpath(value)
-    if ((await stat(path)).isDirectory()) return path
-  } catch { /* 缺失、权限不足均不能作为工作目录。 */ }
-  throw httpError(400, '无法访问这个项目目录，请检查路径。')
-}
-
 type SessionRoute = { Params: { id: string } }
 
 export async function createApp(options: AppOptions) {
-  const { store, defaultProjectPath, agents } = options
-  store.addProject(await projectDirectory(defaultProjectPath))
+  const { store, agents, pickFolder } = options
+  // 只有启动时明确指定的目录才能成为默认项目，避免把工作台本身当成用户的程序。
+  const initialProject = options.defaultProjectPath
+    ? store.addProject(await projectDirectory(options.defaultProjectPath))
+    : undefined
+  const pickerClosing = new AbortController()
   const app = Fastify({ bodyLimit: 128 * 1024, logger: false })
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048 })
   const active = new Map<string, { cancel: () => void; settled: Promise<void> }>()
   let closing = false
+
+  // 浏览器的 TCP 预连接还没有发出请求，Node 关闭 HTTP 服务时可能一直等它。
+  // 一旦开始处理 HTTP 或 WebSocket，就交给各自的关闭流程，避免打断在途响应。
+  const preconnections = new Set<Socket>()
+  app.server.on('connection', socket => {
+    if (closing) return socket.destroy()
+    preconnections.add(socket)
+    socket.once('close', () => preconnections.delete(socket))
+  })
+  app.server.on('request', request => preconnections.delete(request.socket))
 
   function publish(message: unknown) {
     const data = JSON.stringify(message)
@@ -86,6 +98,7 @@ export async function createApp(options: AppOptions) {
     return reply.code(status).send({ error: status >= 500 ? '本地工作台处理请求失败。' : failure.message })
   })
   app.server.on('upgrade', (request, socket, head) => {
+    preconnections.delete(request.socket)
     if (closing || request.url !== '/api/events' || !localRequest(request.headers)) {
       socket.destroy()
       return
@@ -98,21 +111,114 @@ export async function createApp(options: AppOptions) {
   })
 
   const scheduler = new Scheduler(2)
+  const exitPath = '/api/workspace/exit'
+  let pendingActions = 0
+  // 选目录、准备项目等操作可能要等用户确认。按处理函数的实际生命周期计数，
+  // 不能因为浏览器断开连接就假设写入已结束。只读轮询不影响正常退出。
+  app.addHook('onRoute', route => {
+    if (route.method !== 'POST' || route.url === exitPath) return
+    const handle = route.handler
+    route.handler = async function (request, reply) {
+      if (closing) throw httpError(409, '工作台正在退出。')
+      pendingActions++
+      try { return await handle.call(this, request, reply) }
+      finally { pendingActions-- }
+    }
+  })
   const competition = options.dataDir ? registerCompetition(app, {
     store, dataDir: options.dataDir, agents, desktopRoot: options.desktopRoot, scheduler, onChange: stateChanged,
     visualCapture: options.visualCapture, measureLayout: options.measureLayout,
   }) : undefined
   if (options.dataDir) registerTaskRoutes(app, store, options.dataDir, stateChanged, scheduler, options.desktopRoot,
-    competition?.status, competition?.pairStage, options.environmentProbes)
+    competition?.status, competition?.pairStage, options.environmentProbes, competition?.listOutcomes)
+  // 单人和双人任务全程占用调度器。盘点时不读取可能恢复并回写历史的协作记录。
+  const projectList = registerProjectManagement(app, {...options, scheduler, stateChanged,
+    active:id => inProgress(competition?.status(id))})
   app.get('/api/state', async () => {
     const paths = store.tasks.sessionPaths()
+    const removed = new Set(projectList.removed())
+    const all = store.listProjects()
+    const projects = all.filter(project => !removed.has(project.id))
     return {
-      projects: store.listProjects(), agents: agents.list(), defaultProjectPath, defaultAgentId: agents.defaultAgentId,
+      projects, removedProjects: all.filter(project => removed.has(project.id)), agents: agents.list(),
+      defaultProjectPath: projects.find(project=>project.id === initialProject?.id)?.path ?? '',
+      canOpenFolder: !!options.openFolder,
+      canPickFolder: !!pickFolder, defaultAgentId: agents.defaultAgentId,
+      canChooseChatModel: true,
+      canDiscuss: true,
+      canExitWorkspace: true,
+      canStartSolo: !!competition,
+      canCheckResult: app.hasRoute({method:'POST', url:'/api/tasks/:id/result-check'}),
+      canSummarizeResult: app.hasRoute({method:'POST', url:'/api/tasks/:id/result-summary'}),
       sessions: store.listSessions().map(s => ({ ...s, workspacePath: paths.get(s.id) }))
     }
   })
+  app.post(exitPath, async (request, reply) => {
+    if (request.headers.origin !== 'http://' + request.headers.host) {
+      throw httpError(403, '请从本机工作台退出。')
+    }
+    const body = request.body as {confirm?:unknown} | null
+    if (body?.confirm !== true || Object.keys(body).length !== 1 || Object.keys(request.query as object).length) {
+      throw httpError(400, '请先确认退出工作台。')
+    }
+    if (closing) throw httpError(409, '工作台正在退出。')
+    if (request.raw.aborted || reply.raw.destroyed) throw httpError(409, '连接已断开，请重新确认。')
+    if (pendingActions || active.size || scheduler.busy || competition?.busy) {
+      throw httpError(409, '工作台正在处理其他操作。请等任务完成，或先结束试运行，再退出。')
+    }
+    // 判空和停止接单之间不能让出执行权。先发回确认，再走与 Ctrl+C 相同的关闭流程。
+    closing = true
+    scheduler.close()
+    // 确认已受理后即使标签页立刻关闭，也不能让服务一直卡在拒绝接单的状态。
+    const finish = () => {
+      reply.raw.off('finish', finish)
+      reply.raw.off('close', finish)
+      publish({type:'workspace-exit'})
+      setImmediate(() => { void app.close().catch(error => app.log.error(error)) })
+    }
+    reply.raw.once('finish', finish)
+    reply.raw.once('close', finish)
+    return {ok:true}
+  })
+  // 选择框只返回用户确认的文件夹。登记项目仍由单独的“添加”操作完成。
+  app.post('/api/projects/pick-folder', async (request, reply) => {
+    if (request.headers.origin !== 'http://' + request.headers.host) throw httpError(403, '请在本机工作台选择文件夹。')
+    const body = request.body as {confirmPick?: unknown} | null
+    if (body?.confirmPick !== true || Object.keys(body).length !== 1) throw httpError(400, '请点击“选择文件夹”。')
+    if (!pickFolder) throw httpError(409, '当前无法打开系统窗口，请粘贴文件夹路径。')
+    const disconnected = new AbortController()
+    const stop = () => disconnected.abort()
+    const signal = AbortSignal.any([disconnected.signal, pickerClosing.signal])
+    request.raw.once('aborted', stop)
+    reply.raw.once('close', stop)
+    try {
+      if (request.raw.aborted || reply.raw.destroyed) return {path: null}
+      const path = await pickFolder(signal)
+      if (signal.aborted || path === null) return {path: null}
+      return {path: await projectDirectory(path)}
+    } finally {
+      request.raw.off('aborted', stop)
+      reply.raw.off('close', stop)
+    }
+  })
+  // 新建独立于添加已有目录。即使网页先更新，旧服务也不会把新建误当作打开项目。
+  app.post('/api/projects/create', async (request, reply) => {
+    if (request.headers.origin !== 'http://' + request.headers.host) throw httpError(403, '请在本机工作台创建项目。')
+    const project = await createProject(store, scheduler, request.body)
+    stateChanged()
+    return reply.code(201).send(project)
+  })
+  app.post('/api/projects/from-empty', async (request, reply) => {
+    if (request.headers.origin !== 'http://' + request.headers.host) throw httpError(403, '请在本机工作台创建项目。')
+    const path = inputString(request.body, 'path', 8192)
+    if (Object.keys(request.body as object).length !== 1) throw httpError(400, '请只提交空文件夹路径。')
+    const project = await registerEmptyProject(store, await projectDirectory(path))
+    stateChanged()
+    return reply.code(201).send(project)
+  })
   app.post('/api/projects', async (request, reply) => {
     const project = store.addProject(await projectDirectory(inputString(request.body, 'path', 8192)))
+    projectList.setRemoved(project.id,false)
     stateChanged()
     return reply.code(201).send(project)
   })
@@ -136,7 +242,10 @@ export async function createApp(options: AppOptions) {
   app.post<SessionRoute>('/api/sessions/:id/messages', async (request, reply) => {
     const session = getSession(request.params.id)
     const prompt = inputString(request.body, 'text', 32000)
-    agents.checkChatRequest(request.body)
+    const {assignment, discussion} = agents.checkChatRequest(request.body, 'message')
+    if (discussion && store.tasks.findWorkspaceBySession(session.id)) {
+      throw httpError(409, '双人讨论需要从项目会话开始，不能在某个任务副本里启动。')
+    }
     const project = store.getProject(session.projectId)!
     if (await projectDirectory(project.path) !== project.path) {
       throw httpError(409, '项目路径已改变，请重新添加项目。')
@@ -144,8 +253,12 @@ export async function createApp(options: AppOptions) {
     const context = await resolveTaskRun(store, session.id, project.path, prompt, options.dataDir, options.desktopRoot)
     // 路径检查期间上一轮可能刚结束，此处读取最新绑定，再原子地启动下一轮。
     const nativeSessionId = getSession(session.id).nativeSessionId
-    const binding = agents.chat(nativeSessionId)
-    const runId = randomUUID()
+    // 先同时核对两位的账号和模型，再开始任何一次调用。
+    const binding = discussion ? {
+      A:agents.chat(session.slot === 'A' ? nativeSessionId : null, discussion.A),
+      B:agents.chat(session.slot === 'B' ? nativeSessionId : null, discussion.B),
+    } : agents.chat(nativeSessionId, assignment)
+    const runId = (discussion ? discussionPrefix : '') + randomUUID()
     const release = scheduler.acquire({ taskId: session.id, runId, kind: 'chat', slots: 1, paths: [context.cwd] })
     try {
       pushEvent(store.startRun(session.id, prompt, runId).event)
@@ -162,11 +275,12 @@ export async function createApp(options: AppOptions) {
       stateChanged()
     }
     try {
-      const run = agents.start(binding, {
-        mode: 'readOnly', cwd: context.cwd, prompt: context.prompt, nativeSessionId,
-        onEvent: ({ kind, text }) => pushEvent(store.appendEvent(session.id, runId, kind, text)),
-        onSessionId: (id) => { store.setNativeSessionId(session.id, runId, id); stateChanged() }
-      })
+      const input = {
+        mode: 'readOnly' as const, cwd: context.cwd, prompt: context.prompt, nativeSessionId,
+        onEvent: ({ kind, text }: AgentEvent, slot?: Slot) => pushEvent(store.appendEvent(session.id, runId, kind, text, slot)),
+        onSessionId: (id: string) => { store.setNativeSessionId(session.id, runId, id); stateChanged() }
+      }
+      const run = 'A' in binding ? startDiscussion(agents, binding, session.slot, input) : agents.start(binding, input)
       timeout = setTimeout(() => { timedOut = true; run.cancel() }, 15 * 60 * 1000)
       timeout.unref()
       const settled = run.done.then((result) => {
@@ -205,6 +319,8 @@ export async function createApp(options: AppOptions) {
   }
   app.addHook('preClose', async () => {
     closing = true
+    for (const socket of preconnections) socket.destroy()
+    pickerClosing.abort()
     scheduler.close()
     for (const client of sockets.clients) client.terminate()
     sockets.close()

@@ -1,7 +1,9 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { statusText, type Project, type RunEvent, type Session, type Slot } from './api';
 import type { AgentCapabilities, AgentInfo } from '../shared/agents';
 import { configuredModel, useDefaultAgent } from './agents';
+import type { ChatSource } from './chat-task';
+import { completedDiscussions, discussionSource, readDiscussionTask, type DiscussionRound } from './discussion-task';
 import './conversation-history.css';
 import './runtime.css';
 
@@ -42,7 +44,7 @@ export function RuntimeLine({runtime}: {runtime: AgentInfo}) {
       {installed && write && (models.length ? <div className="runtime-catalog">
         <h3>本机模型目录 · {models.length}</h3>
         <ul>{models.map(option => <li key={option.model}><code>{option.model}</code></li>)}</ul>
-        <p>可在协作任务中切换模型，实际权限以账号为准。</p>
+        <p>在聊天输入框下方或协作任务中选择模型，实际权限以账号为准。</p>
       </div> : <p>未读到模型目录，将使用工作台配置。</p>)}
       {state === 'active' && <dl aria-label="引擎能力">
         {(Object.keys(capabilities) as (keyof AgentCapabilities)[]).map(key =>
@@ -90,10 +92,34 @@ function MessageBody({ text }: {text: string}) {
   return <div className="message-copy">{blocks}</div>;
 }
 
+// 讨论轮和发言人只看工作台记录的标识，不能用回复里的文字判断分工或进度。
+function isDiscussion(event?: RunEvent) {
+  return event?.runId.startsWith('discussion:') === true;
+}
+
+function discussionSlot(event: RunEvent) {
+  return isDiscussion(event) ? event.slot : undefined;
+}
+
+function activeSpeaker(latest?: RunEvent) {
+  if (latest && latest.kind !== 'error') return discussionSlot(latest);
+}
+
+function messageTitle(event: RunEvent, slot: Slot) {
+  if (event.kind === 'user') return '你';
+  const speaker = discussionSlot(event);
+  if (event.kind === 'error') return speaker ? '助手 ' + speaker + ' · 执行错误' : '执行错误';
+  if (!isDiscussion(event)) return '助手 ' + slot;
+  return speaker ? '助手 ' + speaker : '助手';
+}
+
+const discussionRole = {A: '分析', B: '补充'};
+
 function EventTrace({ entries }: {entries: RunEvent[]}) {
+  const speaker = discussionSlot(entries[0]);
   return <details className="history-trace">
     <summary>
-      <Glyph name="terminal"/><span>执行记录</span><span>{entries.length} 条</span>
+      <Glyph name="terminal"/><span>{speaker && speaker + ' 的'}执行记录</span><span>{entries.length} 条</span>
       <Glyph name="down"/>
     </summary>
     <ol>{entries.map(item => <li key={item.id}>
@@ -103,28 +129,71 @@ function EventTrace({ entries }: {entries: RunEvent[]}) {
   </details>;
 }
 
-export function Timeline({ events, slot }: {events: RunEvent[]; slot: Slot}) {
-  // 只合并同轮相邻事件。以首条记录为键，增量推送不会收起已展开的详情。
+type DiscussionActions = {
+  project: Project; session: Session; disabled: boolean;
+  prepare: (source: ChatSource) => void; open: (taskId: string) => void;
+};
+
+function DiscussionAction({round, actions}: {round: DiscussionRound; actions: DiscussionActions}) {
+  const {project, session, disabled, prepare, open} = actions;
+  const [task] = useState(() => readDiscussionTask(project.id, round));
+  function handle() {
+    if (task) return open(task);
+    const source = discussionSource(project, session, round);
+    if (source) prepare(source);
+  }
+  return <div className="discussion-action">
+    <div>
+      <strong>{task ? '这轮讨论已经建好任务' : '想按这次讨论改项目？'}</strong>
+      <p>{task ? '可以接着查看进度和结果。' : '挑选两人的建议，写进需求或检查要求。整理时不用 AI 额度。'}</p>
+    </div>
+    <button type="button" className="secondary" onClick={handle} disabled={disabled}>
+      <Glyph name={task ? 'arrow' : 'new'}/>{task ? '查看已建任务' : '整理成任务'}
+    </button>
+  </div>;
+}
+
+export function Timeline({events, slot, running, discussion}: {
+  events: RunEvent[]; slot: Slot; running?: boolean; discussion?: DiscussionActions;
+}) {
+  const active = running && activeSpeaker(events.at(-1));
+  const rounds = discussion && !discussion.session.workspacePath && discussion.project.id === discussion.session.projectId
+    ? completedDiscussions(events, discussion.session.id) : undefined;
+  // 只合并同轮同一助手的相邻事件。以首条记录为键，增量推送不会收起已展开的详情。
   const rows: (RunEvent | RunEvent[])[] = [];
   for (const event of events) {
     if (event.kind === 'tool' || event.kind === 'info') {
       const last = rows.at(-1);
-      if (Array.isArray(last) && last[0].runId === event.runId) last.push(event);
+      if (Array.isArray(last) && last[0].runId === event.runId && discussionSlot(last[0]) === discussionSlot(event)) last.push(event);
       else rows.push([event]);
     } else rows.push(event);
   }
   return <div className="timeline" role="log" aria-label="会话消息">{rows.map(event => {
-    if (Array.isArray(event)) return <EventTrace key={event[0].id} entries={event}/>;
+    if (Array.isArray(event)) {
+      const round = rounds?.get(event[event.length-1].id);
+      return <Fragment key={event[0].id}>
+        <EventTrace entries={event}/>
+        {round && discussion && <DiscussionAction round={round} actions={discussion}/>}
+      </Fragment>;
+    }
     const user = event.kind === 'user';
     const error = event.kind === 'error';
-    return <article className="history-message" data-role={event.kind} key={event.id}>
+    const speaker = discussionSlot(event);
+    return <article className="history-message" data-role={event.kind} data-speaker={speaker} key={event.id}>
       <header>
         {!user && <span className="history-avatar" aria-hidden="true">{error ? '!' : <Glyph name="terminal"/>}</span>}
-        <strong>{user ? '你' : error ? '执行错误' : '助手 ' + slot}</strong><EventTime value={event.createdAt}/>
+        {user && isDiscussion(event) && <span className="discussion-role">双人讨论</span>}
+        <strong>{messageTitle(event, slot)}</strong>
+        {event.kind === 'assistant' && speaker && <span className="discussion-role">{discussionRole[speaker]}</span>}
+        <EventTime value={event.createdAt}/>
       </header>
       <MessageBody text={event.text}/>
     </article>;
-  })}</div>;
+  })}
+    {active && <div className="discussion-progress" role="status">
+      {active === 'A' ? '助手 A 正在分析，接下来由 B 补充' : '助手 B 正在核对 A 的回答并补充建议'}
+    </div>}
+  </div>;
 }
 
 export function Inspector({ session, project, slot, events, onClose }: {
@@ -134,8 +203,18 @@ export function Inspector({ session, project, slot, events, onClose }: {
   const agent = useDefaultAgent();
   const path = session?.workspacePath || project?.path;
   const lastUser = events.findLast(event => event.kind === 'user' && event.sessionId === session?.id);
-  const current = lastUser ? events.filter(event => event.runId === lastUser.runId) : [];
-  const canResume = agent?.capabilities.resume && current.some(event => event.kind === 'assistant');
+  const current = lastUser ? events.filter(event => event.runId === lastUser.runId && event.sessionId === lastUser.sessionId) : [];
+  const discussion = isDiscussion(lastUser);
+  const owner = session?.slot || slot;
+  const active = status === 'running' && activeSpeaker(current.at(-1));
+  const replied = (member: Slot) => current.some(event => event.kind === 'assistant' && event.slot === member);
+  const canResume = agent?.capabilities.resume && (discussion ? replied(owner) : current.some(event => event.kind === 'assistant'));
+  function memberStatus(member: Slot) {
+    if (active === member) return '进行中';
+    if (replied(member)) return '已回复';
+    if (active === 'A' && member === 'B') return '等待 A';
+    return '未回复';
+  }
   return <aside className="inspector conversation-inspector" aria-label="执行检查器">
     <header><Glyph name="panel"/><h2>执行检查器</h2>
       <button type="button" aria-label="收起检查器" title="收起检查器" onClick={onClose}>
@@ -143,11 +222,14 @@ export function Inspector({ session, project, slot, events, onClose }: {
       </button>
     </header>
     <section>
-      <div className="inspection-heading"><h3>本轮执行</h3>
+      <div className="inspection-heading"><h3>{discussion ? '双人讨论' : '本轮执行'}</h3>
         <span role="status" data-state={status}>{statusText[status]}</span>
       </div>
       <dl>
-        <div><dt>会话编号</dt><dd>{session?.slot || slot}</dd></div>
+        {discussion ? (['A','B'] as const).map(member => <div key={member}>
+          <dt>{member} · {discussionRole[member]}</dt>
+          <dd>{memberStatus(member)}</dd>
+        </div>) : <div><dt>会话编号</dt><dd>{owner}</dd></div>}
         {lastUser && <>
           <div><dt>开始时间</dt><dd><EventTime value={lastUser.createdAt}/></dd></div>
           <div><dt>工具记录</dt><dd>{current.filter(event => event.kind === 'tool').length} 条</dd></div>
@@ -167,36 +249,11 @@ export function Inspector({ session, project, slot, events, onClose }: {
       {path ? <div className="inspection-path"><Glyph name="folder"/><code>{path}</code></div> : <p>尚未选择项目</p>}
     </section>
     <section>
-      <h3>原生会话</h3>
+      <h3>{discussion && '助手 ' + owner + ' 的'}原生会话</h3>
       {session?.nativeSessionId ? <>
         <code>{session.nativeSessionId}</code>
-        {canResume && <p>后续追问将沿用此会话。</p>}
+        {canResume && <p>{discussion ? '只有助手 ' + owner + ' 会接着这段对话回答。' : '后续追问将沿用此会话。'}</p>}
       </> : <p>{status === 'running' ? '等待引擎返回会话 ID' : status === 'idle' ? '启动会话后显示 ID' : '未收到原生会话 ID'}</p>}
     </section>
   </aside>;
-}
-
-export function AddProjectDialog({ onClose, onAdd }: {onClose: () => void; onAdd: (path: string) => Promise<void>}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const feedback = useRef<HTMLParagraphElement>(null);
-  const submit = useRef<HTMLButtonElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} onCancel={onClose} aria-labelledby="add-project-title">
-    <form onSubmit={async e => {
-      e.preventDefault();
-      const path = input.current?.value.trim();
-      if (!path || !submit.current || submit.current.disabled) return;
-      submit.current.disabled = true;
-      try { await onAdd(path); onClose(); } catch (reason) {
-        if (feedback.current) feedback.current.textContent = reason instanceof Error ? reason.message : '添加失败';
-      } finally { if (submit.current) submit.current.disabled = false; }
-    }}>
-      <div className="dialog-heading"><h2 id="add-project-title">添加本地项目</h2><button type="button" className="plain-icon" onClick={onClose} aria-label="关闭">×</button></div>
-      <label htmlFor="project-path">在文件资源管理器中打开已有项目或新建的空文件夹，复制地址栏里的完整路径。</label>
-      <input ref={input} id="project-path" autoFocus required placeholder="例如 D:\项目\任务管理" autoComplete="off"/>
-      <p ref={feedback} className="dialog-error" role="alert"/>
-      <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>取消</button><button ref={submit} className="primary">添加项目</button></div>
-    </form>
-  </dialog>;
 }

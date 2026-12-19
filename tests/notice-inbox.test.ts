@@ -46,6 +46,16 @@ test('手动协作和停止通知不误报检查通过，全部读过后不再�
   assert.doesNotMatch(html, /通过|已采纳|已完成|全部标为已读|data-unread/)
 })
 
+test('双人协作区分完成、停止和需要查看，不把任何结果写成已采纳', () => {
+  const html = render([
+    {...base, kind: 'collaboration', attempt: 1},
+    {...base, kind: 'collaboration', attempt: 0, result: 'cancelled', taskId: 'stopped'},
+    {...base, kind: 'collaboration', attempt: 0, result: 'attention', taskId: 'attention'},
+  ])
+  assert.match(html, /双人协作已完成.*双人协作已停止.*双人协作需要查看/)
+  assert.doesNotMatch(html, /已通过|已采纳|自动协作|A\/B/)
+})
+
 test('项目不可用或操作繁忙时阻止跳转，允许返回工作台', () => {
   const missing = render([{...base, projectId: 'unknown'}])
   assert.match(missing, /关闭任务通知.*<li><button[^>]*disabled.*项目不可用/)

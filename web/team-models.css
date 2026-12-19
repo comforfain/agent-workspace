@@ -1,0 +1,41 @@
+.team-models {
+  width: 100%; min-width: 0; background: white; border: 1px solid var(--line);
+  border-radius: 14px; font-size: 14px; line-height: 1.55;
+}
+.team-models summary {
+  display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto;
+  align-items: center; gap: 10px 20px; padding: 15px 18px; border-radius: 13px;
+  list-style: none; cursor: pointer;
+}
+.team-models summary::-webkit-details-marker { display: none; }
+.team-models.solo-model summary { grid-template-columns: auto 1fr auto; }
+.team-models summary:hover { background: var(--surface); }
+.team-title { font-weight: 600; }
+.team-member, .team-toggle, .team-advice { display: flex; align-items: center; }
+.team-member { gap: 10px; min-width: 0; }
+.team-member b {
+  flex: none; display: grid; place-items: center; width: 31px; height: 31px; border-radius: 10px;
+  background: var(--soft); color: var(--action);
+}
+.team-member + .team-member b { background: #ffead7; color: #87411e; }
+.team-member > span { overflow-wrap: anywhere; }
+.team-member strong { display: block; font-weight: 600; }
+.team-member span span, .team-options .quiet { font-size: 13px; color: var(--muted); }
+.team-toggle { gap: 6px; color: var(--action); font-size: 13px; font-weight: 550; }
+.team-toggle .glyph { width: 15px; }
+.team-models details[open] .glyph { transform: rotate(180deg); }
+.team-options { padding: 0 18px 14px; }
+.team-options .quiet { margin-top: 10px; }
+.team-advice { gap: 5px 12px; flex-wrap: wrap; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.team-models .team-advice {
+  background: var(--surface); padding: 9px 18px; border-top: 1px solid var(--hover); border-radius: 0 0 13px 13px;
+}
+.automatic-flow .team-advice { margin-top: 5px; }
+.team-advice[data-valid=false] { color: #844420; }
+.team-models .team-advice[data-valid=false] { background: #fff7ea; }
+.team-advice button { margin-left: auto; color: var(--action); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+@container conversation (max-width: 850px) {
+  .team-models summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .team-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
+  .solo-model .team-toggle { grid-column: 3; }
+}

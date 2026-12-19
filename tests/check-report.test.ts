@@ -4,9 +4,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { recommendChecks, type LocalReport } from '../shared/local-checks.ts'
 import { loadComponent } from './render-component.ts'
+import { composeRepair, repairItems } from '../web/repair-plan.ts'
 
 const { CheckReport } = await loadComponent<typeof import('../web/check-report.tsx')>('web/check-report.tsx')
-const { repairDraft } = await loadComponent<typeof import('../web/result-actions.tsx')>('web/result-actions.tsx')
+const repairDraft = (report: LocalReport) => composeRepair(repairItems(report))
 type Item = LocalReport['checks'][number]
 
 function check(status: Item['status'], file: string, id = 'list'): Item {
@@ -27,6 +28,32 @@ test('没有报告时留空，没有检查项不报成通过', () => {
   const html = render([report('A', [])])
   assert.match(html, /没有检查记录/)
   assert.doesNotMatch(html, /\d+ 项通过/)
+})
+
+test('未核实的通过项在推荐、计数、首个提醒及两次明细中都显示没测到', () => {
+  const unchecked = {...check('pass','a.html','jobs-filter'),unverified:true,detail:'这项肯定正常。'}
+  const current = report('A',[unchecked])
+  const previous = report('A',[unchecked],'b')
+  for (const extra of [{},{supplemented:true},{pageChecks:true},{applied:true}]) {
+    const html = renderToStaticMarkup(createElement(CheckReport,{reports:[current],previous,...extra}))
+    assert.match(html,/上次的 1 项问题，这次有 1 项没测到。/)
+    assert.match(html,/data-check="skip">1 项没测到.*check-first" data-check="skip">没测到「列表筛选」/)
+    assert.match(html,/data-check="skip">没测到.*查看上次的结果.*data-check="skip">没测到/)
+    assert.equal(html.match(/这项结果还没核实/g)?.length,2)
+    assert.doesNotMatch(html,/这项肯定正常/)
+    assert.doesNotMatch(html,/data-tone="ok"|data-check="pass"|建议先试方案|试过的操作都正常|试过的功能都正常/)
+  }
+  assert.equal(unchecked.status,'pass')
+})
+
+test('明确失败优先于未核实，正常通过项与修复建议照常保留', () => {
+  const reports = [report('A',[check('pass','ok.html','jobs-list'),
+    {...check('pass','unknown.html','jobs-filter'),unverified:true},
+    {...check('fail','bad.html','jobs-search'),unverified:true,detail:'没有找到结果。'}])]
+  const html = render(reports)
+  assert.match(html,/1 项通过.*1 项没通过.*1 项没测到.*check-first" data-check="fail">没有找到结果。/)
+  assert.match(html,/建议这样改.*bad.html.*unknown.html.*ok.html/)
+  assert.deepEqual(reports[0].checks.map(item => item.status),['pass','pass','fail'])
 })
 
 test('两版只有一版通过操作检查时，仍要等网页脚本的结果才能推荐', () => {

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
 import type {AgentInfo} from '../shared/agents.ts'
 import type {QueueItem} from '../web/task-queue.ts'
-import {checkBinding, expectedTaskId, queueBinding, QueueMismatch, QueueRejected,
-  readQueued, submitQueued} from '../web/queue-api.ts'
+import {checkBinding, expectedTaskId, lookupAutomatic, queueBinding, QueueMismatch, QueueRejected,
+  readQueued, submitAutomatic, submitQueued} from '../web/queue-api.ts'
 
 const projectId = '学习计划'
 const requestId = '12345678-abcd-4abc-ba98-1234567890ab'
@@ -48,6 +48,44 @@ test('队列请求编号与工作台持久编号一致，项目参与哈希，�
   await assert.rejects(expectedTaskId(projectId, requestId.toUpperCase()), QueueMismatch)
 })
 
+test('直接启动收到其他有效编号或空回执时只查原编号，不重发或透露草稿', async t => {
+  const http = fake(t)
+  const signal = new AbortController().signal
+  for (const receipt of [{taskId:crypto.randomUUID()}, {}]) {
+    http.json(receipt, 202)
+    await assert.rejects(submitAutomatic(item, taskId), /无法确认启动结果/)
+    http.json({taskId})
+    assert.equal(await lookupAutomatic(projectId,requestId,signal), taskId)
+  }
+  assert.deepEqual(http.requests.map(r => r.options?.method ?? 'GET'), ['POST','GET','POST','GET'])
+  for (const {url,options} of http.requests.filter(r => !r.options?.method)) {
+    assert.equal(url, '/api/projects/' + encodeURIComponent(projectId) + '/automatic-requests/' + requestId)
+    assert.deepEqual(options, {cache:'no-store',redirect:'error',signal})
+  }
+})
+
+test('只认明确的未找到，查错任务、旧接口、断线、无效编号和取消均不会放行', async t => {
+  const http = fake(t)
+  const check = () => lookupAutomatic(projectId, requestId, new AbortController().signal)
+  http.json({taskId:null})
+  assert.equal(await check(), null)
+  for (const data of [null, {}, {taskId:'wrong'}, {taskId:crypto.randomUUID()}]) {
+    http.json(data)
+    await assert.rejects(check)
+  }
+  for (const status of [202, 404, 503]) {
+    http.json({taskId:null}, status)
+    await assert.rejects(check)
+  }
+  http.offline()
+  await assert.rejects(check)
+  const count = http.requests.length
+  await assert.rejects(lookupAutomatic(projectId, '../other', new AbortController().signal))
+  await assert.rejects(lookupAutomatic(projectId, requestId, AbortSignal.abort()))
+  assert.equal(http.requests.length, count)
+  assert.ok(http.requests.every(({options}) => !options?.method && !options?.body))
+})
+
 test('绑定只包含有效项目和模型配置，发现默认型号、档位、点评能力或目录变化时停止', async t => {
   const http = fake(t)
   assert.ok(binding)
@@ -82,6 +120,47 @@ test('刷新恢复的任一模型或档位文字与实际调用不符时，只�
   }
   assert.equal(http.requests.length, 3)
   assert.ok(http.requests.every(({url, options}) => url === '/api/state' && !options?.body))
+})
+
+test('默认点评、默认写入或手选型号被拒时，禁止入队并暂停已排队的需求，不改原选择', async t => {
+  const http = fake(t)
+  const review = {...reviewer, defaultModel: {model: 'judge'}}
+  const state = {...workspace, agents: [writer, review]}
+  const queued = {...item, reviewer: '点评 judge', binding: queueBinding(state, projectId, assignments)!}
+  const original = structuredClone(queued)
+  assert.ok(queued.binding)
+  http.json(state)
+  await checkBinding(queued)
+  for (const agents of [
+    [writer, {...review, unavailableModels: ['judge']}],
+    [{...writer, unavailableModels: ['main']}, review],
+    // 模型仍在缓存中时，也应以账号的拒绝记录为准。
+    [{...writer, unavailableModels: ['other']}, review],
+  ]) {
+    const blocked = {...workspace, agents}
+    assert.equal(queueBinding(blocked, projectId, assignments), undefined)
+    http.json(blocked)
+    await assert.rejects(checkBinding(queued), QueueMismatch)
+  }
+  assert.deepEqual(queued, original)
+  assert.ok(http.requests.every(({url, options}) => url === '/api/state' && !options?.body))
+
+  // 已经发过的请求仍可只读找回，不受新任务的模型检查影响。
+  http.json({id: taskId, projectId, goal: item.goal, automatic: {stage: 'implementing'}})
+  assert.equal(await readQueued({...queued, status: 'uncertain'}), 'implementing')
+  assert.equal(http.requests.length, 5)
+  assert.equal(http.requests.at(-1)?.url, '/api/tasks/' + taskId)
+  assert.equal(http.requests.at(-1)?.options?.body, undefined)
+})
+
+test('仅核对本次各引擎实际使用的型号，手选可用型号不受写入默认型号被拒影响', () => {
+  const explicit = {A: assignments.B, B: assignments.B}
+  const blocked = {...workspace, agents: [
+    {...writer, unavailableModels: ['main']}, {...reviewer, unavailableModels: ['other']},
+  ]}
+  const expected = queueBinding(workspace, projectId, explicit)
+  assert.ok(expected)
+  assert.equal(queueBinding(blocked, projectId, explicit), expected)
 })
 
 test('一次启动只提交确认范围，首次 202 和幂等找回 200 均须匹配预期编号', async t => {

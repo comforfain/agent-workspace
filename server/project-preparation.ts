@@ -7,6 +7,7 @@ import type {EnvironmentProbes} from './project-environment.ts'
 import {filterFlags, git, inspectBase} from './worktrees.ts'
 import {readTarget} from './competition-diff.ts'
 import {httpError} from './http-input.ts'
+import {hasParentRepository} from './project-directories.ts'
 import {excludeProjectPath, sensitiveContents} from './project-scope.ts'
 import {inspectTestInventory} from './test-inventory.ts'
 import {projectProfile} from './project-profile.ts'
@@ -20,7 +21,8 @@ const exists = (path: string) => lstat(path).catch((e: NodeJS.ErrnoException) =>
   return undefined
 })
 const line = (s: string) => s.replace(/\r?\n$/, '')
-const ready = (branch: string): ProjectPreparation => ({kind:'ready', branch, message:'项目已准备好。', files:[], excluded:[]})
+const ready = (branch: string, baseCommit: string): ProjectPreparation =>
+  ({kind:'ready', branch, baseCommit, message:'项目已准备好。', files:[], excluded:[]})
 
 type Repo = {root: string; dir: string; fresh: boolean; flags: string[]; scratch?: string}
 type Snapshot = {plan: ProjectPreparation; head: string; stage: string[]; index?: Buffer; ignore?: Buffer}
@@ -42,10 +44,7 @@ async function repository(root: string, scratch: string): Promise<Repo> {
   let dir = join(root, '.git')
   const marker = await exists(dir)
   if (!marker) {
-    for (let parent = dirname(root); ; parent = dirname(parent)) {
-      if (await exists(join(parent, '.git'))) stop('这是另一个项目的子文件夹，请在左栏添加上层项目根目录。')
-      if (parent === dirname(parent)) break
-    }
+    if (await hasParentRepository(root)) stop('这是另一个项目的子文件夹，请在左栏添加上层项目根目录。')
     if (await exists(join(root,'HEAD')) && await exists(join(root,'objects'))) stop('请选择包含源文件的项目目录。')
     await git(scratch, ['init','--quiet','--template=','--initial-branch=main'])
     dir = join(scratch,'.git')
@@ -86,7 +85,7 @@ async function snapshot(repo: Repo): Promise<Snapshot> {
   }
   const raw = await git(root, ['status','--porcelain=v1','-z','--no-renames','--untracked-files=all','--ignore-submodules=none',
     ...(repo.scratch ? ['--','.',':(exclude,top,literal)' + repo.scratch] : [])], flags)
-  if (head && !raw) return {plan: ready(branch), head, stage:[]}
+  if (head && !raw) return {plan: ready(branch, head), head, stage:[]}
   if (!fresh) {
     const entries = await git(root, ['ls-files','-v','-z'], flags)
     if (entries.split('\0').some(row => /^[a-zS] /.test(row))) {
@@ -281,6 +280,6 @@ export async function prepareProject(root: string, token?: string, probes?: Envi
     const base = await inspectBase(root)
     const target = await readTarget(root)
     if (base !== target.head) throw changed()
-    return describePreparation(root, ready(target.branch), probes)
+    return describePreparation(root, ready(target.branch, base), probes)
   } catch { throw httpError(409,'本地版本已保存，但仍有待处理的改动。请重新检查项目。') }
 }

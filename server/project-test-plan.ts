@@ -50,10 +50,12 @@ export function testSelection(options: TestOptions, {id, slot, snapshotHash}: Te
     candidateId:pair?.id ?? candidate?.id, executionId:pair?.id ?? execution?.id})
   const source = resultSource(options, task, project, target, 'rollback')
   if (source.identity.choice !== slot) throw stale()
-  async function withSnapshot<T>(signal: AbortSignal, load: (snapshot: CandidateSnapshot) => Promise<T>) {
-    const release = options.scheduler.acquire({taskId:id, runId:randomUUID(), kind:'verify', slots:0,
+  async function withSnapshot<T>(signal: AbortSignal, load: (snapshot: CandidateSnapshot) => Promise<T>,
+    {verifyAfter = false}: {verifyAfter?: boolean} = {}) {
+    // 复查单版和独立函数验收共用目录锁，但不能切换整个任务的流程，否则页面重新获得焦点时会卸载选版区。
+    const release = options.scheduler.acquire({taskId:id, runId:randomUUID(), kind:'result-check', slots:0,
       paths:[project, ...source.paths]})
-    try {
+    async function read() {
       signal.throwIfAborted()
       // 已经用到原项目的方案只读当时的提交，未采用的方案必须仍与本次执行的快照一致。
       const receipt = await checkedReceipt(project, source.identity)
@@ -63,10 +65,17 @@ export function testSelection(options: TestOptions, {id, slot, snapshotHash}: Te
       const snapshot = await current.snapshot(receipt?.mergeCommit ?? undefined)
       if (receipt?.mergeCommit) await verifyMergeCommit(project, current.identity, receipt.mergeCommit, snapshot)
       signal.throwIfAborted()
-      return await load(snapshot)
+      return snapshot
+    }
+    try {
+      const result = await load(await read())
+      // 分析期间用户也可能手动改动副本。需要直接显示结论时，返回前再比对一次。
+      if (verifyAfter) await read()
+      return result
     } finally { release() }
   }
-  return {task,project,identity:source.identity,withSnapshot,changes:pair?.rounds.at(-1)?.files ?? execution?.files ?? []}
+  return {task,project,target,candidate,pairReport:pair?.rounds.at(-1)?.localReport,followUp:pair?.followUp,identity:source.identity,
+    withSnapshot,changes:pair?.rounds.at(-1)?.files ?? execution?.files ?? []}
 }
 
 export function projectTestPlan(options: TestOptions) {

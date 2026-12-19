@@ -17,6 +17,15 @@ export interface LocalReport {
 }
 
 export const checkVersion = 1
+
+export function validLocalReport(local: LocalReport, slot: string, hash: string): boolean {
+  return !!hash && !!local && local.slot === slot && local.snapshotHash === hash && local.version === checkVersion &&
+    typeof local.checkedAt === 'string' && Number.isFinite(Date.parse(local.checkedAt)) &&
+    Array.isArray(local.checks) && local.checks.length > 0 &&
+    local.checks.every(item => item && typeof item.id === 'string' && typeof item.file === 'string' &&
+      typeof item.detail === 'string' && typeof item.label === 'string' &&
+      (item.fix === undefined || typeof item.fix === 'string') && ['pass','fail','skip'].includes(item.status))
+}
 export type CheckSuggestion = {
   choice?: string
   headline: string
@@ -26,7 +35,7 @@ export type CheckSuggestion = {
 export const hasFailures = (report: LocalReport) => report.checks.some(item => item.status === 'fail')
 export const notVerified = (report: LocalReport) => hasFailures(report) ||
   report.checks.some(c => c.status === 'skip' && c.unverified)
-const functional = (check: LocalCheck) => check.id.startsWith('jobs-') || check.id === 'markdown-count'
+export const functional = (check: LocalCheck) => check.id.startsWith('jobs-') || check.id === 'markdown-count'
 
 // 不能用通过项总数给改动文件较多的一版加分。只有实际试过同样的功能才可推荐。
 export function recommendChecks(reports: LocalReport[], review?: 'pass' | 'changes' | 'uncertain',

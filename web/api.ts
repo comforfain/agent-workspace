@@ -10,10 +10,20 @@ export type Session = {
 };
 export type Workspace = {
   projects: Project[]; sessions: Session[]; agents: AgentInfo[]; defaultAgentId: string;
+  removedProjects?: Project[];
+  canOpenFolder?: boolean;
   defaultProjectPath: string;
+  canPickFolder?: boolean;
+  canCheckResult?: boolean;
+  canSummarizeResult?: boolean;
+  canStartSolo?: boolean;
+  canChooseChatModel?: boolean;
+  canDiscuss?: boolean;
+  canExitWorkspace?: boolean;
 };
 export type RunEvent = {
   id: number; sessionId: string; runId: string; kind: 'user' | 'assistant' | 'tool' | 'info' | 'error';
+  slot?: Slot;
   text: string; createdAt: string;
 };
 
@@ -28,7 +38,7 @@ export async function api<T>(path: string, data?: unknown, signal?: AbortSignal,
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const reason = [payload?.message, payload?.error?.message, payload?.error].find(value => typeof value === 'string');
-    throw new Error(reason || `本地服务返回 ${response.status}`);
+    throw Object.assign(new Error(reason || `本地服务返回 ${response.status}`), {status: response.status});
   }
   return response.json() as Promise<T>;
 }

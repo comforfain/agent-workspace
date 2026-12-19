@@ -53,6 +53,58 @@ test('只有默认型号或缺少缓存时，保留两个独立的默认配置�
   assert.deepEqual(automaticAssignments([info], info.id), expected)
 })
 
+test('各做一版只要求可写，双人协作必须让默认引擎只读检查，两个模式都要能停止', () => {
+  const writer = fixture('writer')
+  writer.capabilities.readOnly = false
+  const reviewer = fixture('reviewer')
+  reviewer.capabilities.write = false
+  assert.equal(automaticAssignments([writer], writer.id, 'pair'), undefined)
+  assert.deepEqual(automaticAssignments([writer], writer.id, 'compare'), {
+    A: {agentId: 'writer'}, B: {agentId: 'writer', model: 'gpt-6.1-sol', reasoningEffort: 'low'},
+  })
+  const plan = automaticAssignments([writer, reviewer], reviewer.id, 'pair')!
+  const registry = new AgentRegistry(reviewer.id, [writer, reviewer].map(info => ({
+    info, start: () => assert.fail('推荐不能运行助手'),
+  })))
+  assert.equal(registry.write(plan.A).agentId, writer.id)
+  assert.equal(registry.review(plan.B).agentId, reviewer.id)
+  writer.capabilities.cancellation = false
+  for (const mode of ['pair', 'compare'] as const) {
+    assert.equal(automaticAssignments([writer, reviewer], reviewer.id, mode), undefined)
+  }
+})
+
+test('默认型号被拒时双人任务能明确换一组，自动网页固定用默认模型点评，不能启动', () => {
+  const info = fixture()
+  info.unavailableModels = ['base', 'other']
+  info.models.push({ model: 'gpt-6.1-terra', efforts: ['low'] })
+  const previous = structuredClone(info)
+  assert.equal(automaticAssignments([info], info.id), undefined)
+  for (const mode of ['pair', 'compare'] as const) {
+    const plan = automaticAssignments([info], info.id, mode)
+    assert.deepEqual(plan, {
+      A: {agentId: info.id, model: 'gpt-6.1-terra', reasoningEffort: 'low'},
+      B: {agentId: info.id, model: 'gpt-6.1-sol', reasoningEffort: 'low'},
+    })
+  }
+  assert.deepEqual(info, previous)
+})
+
+test('只有一个备选型号时独立分配，不猜档位，也不会把拒绝过的型号推荐给另一位助手', () => {
+  const info = fixture()
+  info.unavailableModels = ['base', 'gpt-6.1-sol']
+  const only = { agentId: info.id, model: 'other' }
+  for (const mode of ['pair', 'compare'] as const) {
+    const pair = automaticAssignments([info], info.id, mode)!
+    assert.deepEqual(pair, {A: only, B: only})
+    assert.notEqual(pair.A, pair.B)
+  }
+  info.unavailableModels.push('other')
+  for (const mode of ['pair', 'compare'] as const) {
+    assert.equal(automaticAssignments([info], info.id, mode), undefined)
+  }
+})
+
 test('默认引擎只能只读时，跳过未安装、只检测和不可停止的引擎', () => {
   const reviewer = fixture()
   reviewer.capabilities.write = false
@@ -66,9 +118,13 @@ test('默认引擎只能只读时，跳过未安装、只检测和不可停止�
   assert.equal(automaticAssignments(directory, reviewer.id), undefined)
   const writer = fixture('writer')
   writer.capabilities.readOnly = false
-  const pair = automaticAssignments([...directory, writer], reviewer.id)
+  const blocked = fixture('blocked')
+  blocked.unavailableModels = ['base']
+  blocked.models = []
+  const pair = automaticAssignments([...directory, blocked, writer], reviewer.id)
   assert.equal(pair?.A.agentId, writer.id)
   assert.equal(pair?.B.agentId, writer.id)
+  assert.equal(automaticAssignments([...directory, blocked, writer], reviewer.id, 'pair')?.A.agentId, writer.id)
 })
 
 test('即使有可用写入引擎，默认引擎无法只读比较或停止时也禁止启动', () => {
@@ -154,7 +210,7 @@ test('完整协作和一次修复分别授权，调用上限与发送范围随�
 })
 
 test('仅在触发修复后展示修复和复验进度，两阶段都可停止', async () => {
-  const { AutomaticProgress } = await loadComponent<typeof import('../web/tasks.tsx')>('web/tasks.tsx')
+  const { AutomaticProgress } = await loadComponent<typeof import('../web/task-progress.tsx')>('web/task-progress.tsx')
   const progress = (status: import('../shared/automatic.ts').AutomaticStatus) =>
     renderToStaticMarkup(createElement(AutomaticProgress, { status, busy: false, cancel() {} }))
   assert.doesNotMatch(progress({stage: 'checking'}), /修复问题|复验页面/)

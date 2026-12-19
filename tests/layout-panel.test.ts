@@ -6,7 +6,7 @@ import { layoutReport } from '../server/layout-analysis.ts'
 import type { WebIteration } from '../shared/web-versions.ts'
 import { loadComponent } from './render-component.ts'
 
-const {VersionWorkspace} = await loadComponent<typeof import('../web/web-versions.tsx')>('web/web-versions.tsx')
+const {VersionWorkspace,readWebVersions} = await loadComponent<typeof import('../web/web-versions.tsx')>('web/web-versions.tsx')
 const clean = {headings: 1, controls: 4, textLength: 80, issues: []}
 const result = layoutReport({desktop: {...clean, issues: [{kind: 'orphan', count: 1}]}},
   {desktop: {...clean, issues: [{kind: 'clipped', count: 1}]}})
@@ -19,7 +19,7 @@ function render(extras: Partial<WebIteration>, adopted: string | null = 'C',
     check: {slot: '优化 1', ok: true, trials: [], detail: '页面可用'}, ...extras,
   }
   return renderToStaticMarkup(createElement(VersionWorkspace, {
-    taskId: 'task', competitionId: 'round', version: 'v1',
+    taskId: 'task', competitionId: 'round', version: 'v1', originalPages: [],
     initial: {revision: 2, ...(adopted ? {adopted} : {proposed: 'C'}), iterations: [item]}, ...recommendation,
     disabled: false, onBusy() {}, renderAdvice: () => recommendation.recommended ? '入口醒目，<script>提醒</script>' : null,
     renderOriginals: () => null, renderPair: () => null,
@@ -32,10 +32,69 @@ test('预览优化版仍以已采纳的方案为编辑起点，空草稿或执�
   assert.match(html, /导出成品.*<details class="edit-disclosure"><summary>.*继续修改.*<\/summary>.*你想改什么？/)
   assert.match(html, /<button[^>]*disabled=""[^>]*>确认生成优化版/)
   assert.match(html, /试用网页.*优化 1 · 基于方案 C.*返回修改.*请先采纳这一版/)
+  assert.match(html, /<\/details>.*当前修改基于方案 C.*导出.*请先采纳这一版.*正在读取优化前后的页面/)
+  const plan = html.match(/<details class="version-plan">[\s\S]*?<\/details>/)?.[0]
+  assert.ok(plan)
+  assert.doesNotMatch(plan, /当前修改基于方案 C/)
   assert.equal(html.split('查看这次的修改要求').length - 1, 1)
   const running = render({status: 'running', check: undefined})
   assert.match(running, /停止优化/)
   assert.doesNotMatch(running, /确认生成优化版|返回修改|查看这次的修改要求/)
+})
+
+test('优化进度或提交后核对卡住时 15 秒退出，可以只重读版本，迟到响应不覆盖选择', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const path = '/tasks/example/preview/versions'
+  const stalled = Promise.withResolvers<Response>()
+  const requests:RequestInit[] = []
+  const request = t.mock.method(globalThis, 'fetch', (url:string, init:RequestInit) => {
+    assert.equal(url,'/api' + path)
+    requests.push(init)
+    return stalled.promise
+  })
+  const controller = new AbortController()
+  const first = readWebVersions(path,controller.signal)
+  t.mock.timers.tick(14_999)
+  assert.equal(requests[0].signal?.aborted,false)
+  t.mock.timers.tick(1)
+  assert.equal(requests[0].signal?.aborted,true)
+  await assert.rejects(first,/超时/)
+  assert.equal(controller.signal.aborted,false)
+  const next = {revision:4,adopted:'C',iterations:[]}
+  request.mock.mockImplementation(async (_url:string,init:RequestInit) => {
+    requests.push(init)
+    return Response.json({versions:next})
+  })
+  const result = await readWebVersions(path,controller.signal)
+  stalled.resolve(Response.json({versions:{revision:3,adopted:'B',iterations:[]}}))
+  await Promise.resolve()
+  assert.deepEqual(result,next)
+  assert.equal(requests.length,2)
+  assert.ok(requests.every(init=>(init.method??'GET')==='GET' && !init.body))
+})
+
+test('离开网页版本后取消在途读取，失效的采纳记录不能恢复导出',async t => {
+  const controller = new AbortController()
+  const path = '/tasks/example/preview/versions'
+  const request = t.mock.method(globalThis,'fetch',(_url:string,_init:RequestInit)=>new Promise<Response>(()=>{}))
+  const reading = readWebVersions(path,controller.signal)
+  controller.abort()
+  assert.equal(request.mock.calls[0].arguments[1]?.signal?.aborted,true)
+  await assert.rejects(reading,{name:'AbortError'})
+  await assert.rejects(readWebVersions(path,controller.signal),{name:'AbortError'})
+  assert.equal(request.mock.callCount(),1)
+  for (const versions of [null,{revision:1,adopted:'missing',iterations:[]},{revision:0,adopted:'A',iterations:[]}]) {
+    request.mock.mockImplementation(async()=> Response.json({versions}))
+    await assert.rejects(readWebVersions(path,new AbortController().signal),/核对/)
+  }
+  const previous = {revision:3,adopted:'C',iterations:[]}
+  for (const versions of [{...previous,revision:2},{...previous,adopted:'A'}]) {
+    request.mock.mockImplementation(async()=>Response.json({versions}))
+    await assert.rejects(readWebVersions(path,new AbortController().signal,previous),/核对/)
+  }
+  const stale = render({check:undefined},'next')
+  assert.match(stale,/采纳版本待核对.*重新读取状态/)
+  assert.doesNotMatch(stale,/导出成品/)
 })
 
 test('刷新后仍显示首屏复查证据，历史报告不能直接重复调用模型', () => {

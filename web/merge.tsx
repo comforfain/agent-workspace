@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { Competition, Review } from '../server/competition-store';
 import type { MergeFile, MergeOperation, MergePreview } from '../shared/merge';
 import { api } from './api';
-import { fileStatus } from './review';
+import { ConfirmationImpact, conflictAdvice } from './confirmation-impact';
+import { fileStatus, reviewOptions } from './review';
+import { ResultFiles } from './result-files';
 import './merge.css';
 
 interface PanelProps {
@@ -27,7 +29,8 @@ function plannedFiles(competition: Competition, review: Review, operation: Merge
   const run = competition.acceptance;
   if (!run || run.legacy || run.id !== review.runId) return [];
   const snapshot = run.lanes.find(lane => lane.candidateId === review.candidateId && lane.slot === review.choice)?.snapshot;
-  if (!snapshot || snapshot.id !== review.snapshotId || snapshot.hash !== review.snapshotHash) return [];
+  if (!snapshot || snapshot.id !== review.snapshotId || snapshot.hash !== review.snapshotHash ||
+    snapshot.baseCommit !== review.targetHead) return [];
   // 初始清单仅解释已选版本。核对本地项目后，使用服务端返回的实际变更和冲突。
   const files: FileSummary[] = [];
   for (const {path, status} of snapshot.files) {
@@ -86,21 +89,83 @@ function expiresAt(preview: MergePreview) {
   return Date.parse(preview.expiresAt ?? '') || 0;
 }
 
+// 确认回执只对应这次任务、选定的版本和操作。不能用另一版的提交记录宣告成功。
+export function confirmedMerge(competition: Competition, preview: MergePreview, result: Competition) {
+  const review = competition.review;
+  const selected = result?.review;
+  const receipt = result?.merge;
+  if (!review || !selected || !receipt || result.taskId !== competition.taskId || result.id !== competition.id ||
+    preview.reviewId !== review.id || preview.choice !== review.choice || preview.snapshotHash !== review.snapshotHash ||
+    preview.branch !== review.targetBranch || preview.baseCommit !== review.targetHead ||
+    selected.id !== review.id || selected.runId !== review.runId || selected.choice !== review.choice ||
+    selected.candidateId !== review.candidateId || selected.snapshotId !== review.snapshotId ||
+    selected.snapshotHash !== review.snapshotHash || selected.targetBranch !== review.targetBranch ||
+    selected.targetHead !== review.targetHead) return;
+  if (receipt.status === 'interrupted') return receipt;
+  const commit = (value: string | null) => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value);
+  if (!commit(receipt.mergeCommit) || receipt.pendingCommit !== null) return;
+  if (preview.operation === 'merge') {
+    if (preview.head === review.targetHead && receipt.status === 'merged' && receipt.mergeCommit !== preview.head &&
+      receipt.rollbackCommit === null) return receipt;
+  } else if (preview.operation === 'rollback' && receipt.status === 'rolled_back' && receipt.mergeCommit === preview.head &&
+    commit(receipt.rollbackCommit) && receipt.rollbackCommit !== preview.head) return receipt;
+}
+
+export function MergeChanges({competition, review, operation, preview, confirming}: {
+  competition: Competition; review: Review; operation: MergeOperation; preview?: MergePreview; confirming: boolean;
+}) {
+  const undo = operation === 'rollback';
+  // 发生冲突时后台可能只返回部分文件，不能把这几项报成完整的变更范围。
+  const blocked = preview && (preview.conflicts.length > 0 || !preview.id || !preview.files.length);
+  const files = preview?.files ?? plannedFiles(competition,review,operation);
+  const run = competition.acceptance;
+  const hasExamples = undo && !preview && files.length > 0 && run && reviewOptions(competition, run)
+    .some(lane => lane.available && lane.slot === review.choice && lane.candidateId === review.candidateId);
+  return <>
+    {!preview && <div className="merge-guide">
+      {undo ? <>
+        <p><strong>先验证效果</strong>{hasExamples
+          ? '在「看效果」里选个示例，用相同的输入在原项目里试一次，对照「预期结果」。这里的验收记录来自合并前的副本。'
+          : '在原项目里试一遍这次改动的功能，再对照需求看结果。合并成功不代表功能已经验证。'}</p>
+        <p><strong>需要撤销时</strong>点「预览回退」只会核对文件。原项目要在本次合并的分支上，没有新提交或未提交的改动。核对通过后才可回退。</p>
+      </> : <>
+        <p>保存选择不会写入原项目。预览不会改动文件，核对后勾选并确认，才会应用到本地项目，不会上传代码。</p>
+        <p>合并后先在原项目里试用。继续改文件或提交新版本之前，核对通过就可以在这里回退。</p>
+      </>}
+    </div>}
+    {preview && !confirming && <ConfirmationImpact preview={preview}/>}
+    {!!preview?.conflicts.length && <div className="warning merge-conflicts" role="alert">
+      <strong>暂时无法{undo ? '回退' : '合并'}。</strong>{conflictAdvice(preview.conflicts)}
+      <details><summary>查看原因</summary>
+        <ul>{preview.conflicts.map((text, i) => <li key={i}>{text}</li>)}</ul>
+      </details>
+    </div>}
+    {!blocked && files.length > 0 && <>
+      {undo && <strong className="merge-direction">撤销这次合并时，文件会这样变化</strong>}
+      <ChangeList files={files} checked={!!preview}/>
+    </>}
+  </>;
+}
+
 function MergeAction({competition, disabled, onBusy, onRefresh, review}: PanelProps & {review: Review}) {
   const [receipt, setReceipt] = useState(competition.merge);
   const [preview, setPreview] = useState<MergePreview>();
   const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState<'preview' | 'confirm'>();
   const [error, setError] = useState('');
+  const [uncertain, setUncertain] = useState<Competition>();
   const locked = useRef(false);
   const operation: MergeOperation = receipt ? 'rollback' : 'merge';
   const action = operation === 'merge' ? '合并' : '回退';
   const execution = competition.candidates.find(candidate => candidate.id === review.candidateId)?.executions.at(-1);
-  const available = !receipt || receipt.status === 'merged';
+  const awaitingRecord = uncertain === competition;
+  const available = !awaitingRecord && (!receipt || receipt.status === 'merged');
   const busy = disabled || !!pending;
-  const title = !receipt ? '把方案 ' + review.choice + ' 应用到本地项目'
+  const title = awaitingRecord ? '这次' + action + '的结果还没核实'
+    : pending === 'confirm' ? '正在' + action + '方案 ' + review.choice
+    : !receipt ? '已选定方案 ' + review.choice
     : receipt.status === 'merged' ? '方案 ' + review.choice + ' 已合并到本地项目'
-    : receipt.status === 'rolled_back' ? '方案 ' + review.choice + ' 已回退，原文件已恢复'
+    : receipt.status === 'rolled_back' ? '方案 ' + review.choice + ' 已回退'
     : '方案 ' + review.choice + ' 需要人工核查';
 
   useEffect(() => {
@@ -126,6 +191,7 @@ function MergeAction({competition, disabled, onBusy, onRefresh, review}: PanelPr
     onBusy(true);
     const url = '/tasks/' + encodeURIComponent(competition.taskId) + '/merge/';
     const input = { operation, reviewId: review.id };
+    let submitted = false;
     try {
       if (phase === 'preview') {
         setPreview(undefined);
@@ -144,17 +210,23 @@ function MergeAction({competition, disabled, onBusy, onRefresh, review}: PanelPr
         if (next.conflicts.length) onRefresh();
       } else {
         if (!preview?.id || expiresAt(preview) <= Date.now()) throw new Error(expiredMessage);
+        submitted = true;
         const result = await api<{competition: Competition}>(url + 'confirm', {
           ...input, previewId: preview.id, expectedHead: preview.head, confirm: true,
         });
         setPreview(undefined);
-        if (!result.competition.merge) throw new Error('未收到操作记录，请刷新并核查目标分支。');
-        setReceipt(result.competition.merge);
+        const next = confirmedMerge(competition,preview,result?.competition);
+        if (!next) throw new Error('操作记录与本次选择对不上，请先核对原项目和任务记录。');
+        setReceipt(next);
         onRefresh();
       }
     } catch (reason) {
       setPreview(undefined);
-      setError(reason instanceof Error ? reason.message : '操作未完成，请刷新并核对记录。');
+      // 失联时确认请求可能已生效。只让上层重新读取记录，收到新记录前不再展示操作入口。
+      if (submitted) setUncertain(competition);
+      setError(reason instanceof TypeError || reason instanceof SyntaxError
+        ? submitted ? '未收到完整回复，请先核对原项目和任务记录。' : '暂时无法预览，请检查工作台连接。'
+        : reason instanceof Error ? reason.message : '请刷新并核对操作记录。');
       onRefresh();
     } finally {
       locked.current = false;
@@ -171,22 +243,16 @@ function MergeAction({competition, disabled, onBusy, onRefresh, review}: PanelPr
     {receipt?.status === 'interrupted' && <p className="warning" role="alert">
       操作中断或记录异常，暂时无法确认文件是否已更改。请人工核查本地文件和项目历史。工作台不会自动重试。
     </p>}
-    {receipt?.status === 'rolled_back' && <p>本次合并的改动已撤销，审查记录仍然保留。这里可以回看当时的效果。想让 AI 帮你选方案，可以新建任务，完成本地检查后再获取建议。</p>}
+    {receipt?.status === 'rolled_back' && <p>本次合并的改动已撤销，回退时已恢复合并前的文件。审查记录仍然保留，之后的修改不在这份记录里。要再次修改，可以新建任务。</p>}
+    {!awaitingRecord && !preview && !error && <ResultFiles taskId={competition.taskId} competition={competition}
+      state={receipt?.status} disabled={busy} slots={[review.choice]}/>}
+    {error && <p className="warning" role="alert">{error}</p>}
     {available && <>
-      {!receipt && <p>确认后，工作台会把选定版本的文件写入本地项目，不会上传代码。</p>}
-      {receipt && <p>这次合并只改动了本地项目，没有上传代码。回退可撤销这次合并，恢复原文件。</p>}
-      {!preview && <p className="merge-muted">预览不会改动文件。{receipt ? '如果合并后没有其他改动，就可以在这里回退。'
-        : '合并后，在这个分支上继续修改文件或提交新版本之前，可以在这里回退。'}</p>}
-      {error && <p className="warning" role="alert">{error}</p>}
-      {!!preview?.conflicts.length && <div className="warning merge-conflicts" role="alert">
-        <strong>暂时无法{action}，请先处理以下问题，再重新预览。</strong>
-        <ul>{preview.conflicts.map((text, i) => <li key={i}>{text}</li>)}</ul>
-      </div>}
-      <ChangeList files={preview?.files ?? plannedFiles(competition, review, operation)} checked={!!preview && !preview.conflicts.length}/>
+      <MergeChanges competition={competition} review={review} operation={operation} preview={preview} confirming={pending === 'confirm'}/>
       {preview?.id && !preview.conflicts.length && <>
         <div className="merge-confirm">
           <p>{operation === 'merge'
-            ? '确认后会应用上面的全部变更。继续修改项目之前，可以在这里撤销。'
+            ? '确认后会应用上面的全部变更。合并后如要撤销，请先保留当前分支和版本，不要继续改动文件。'
             : '确认后会恢复合并前的文件，并保留这次合并和回退的记录。'}</p>
           <p className="merge-muted">候选方案会保留。操作时会跳过项目的自动脚本（Git 钩子）。</p>
           <label><input type="checkbox" disabled={busy} checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
@@ -230,6 +296,8 @@ export function MergePanel(props: PanelProps) {
   const {review, merge} = competition;
   if (!review?.snapshotHash || review.choice === 'defer') return null;
   // 切换任务、更新审批或收到其他页面的提交后，丢弃本地预览及勾选状态。
-  const key = [competition.id, review.id, review.snapshotHash, merge?.status, merge?.mergeCommit, merge?.rollbackCommit].join(':');
+  const key = JSON.stringify([competition.taskId, competition.id, review.id, review.runId, review.choice, review.candidateId,
+    review.snapshotId, review.snapshotHash, review.targetBranch, review.targetHead,
+    merge?.status, merge?.mergeCommit, merge?.rollbackCommit, merge?.pendingCommit]);
   return <MergeAction key={key} {...props} review={review}/>;
 }

@@ -70,29 +70,30 @@ export function watchPageTests(path: string, hash: string, update: (state: View<
 
 type Controls = ReturnType<typeof watchTests>;
 function useTests<T extends TestState>(path: string, hash: string | undefined,
-  watch: (path:string, hash:string, update:(state:View<T>) => void) => Controls) {
-  const [view, setView] = useState<{path:string; hash:string; state:View<T>}>();
+  watch: (path:string, hash:string, update:(state:View<T>) => void) => Controls, revision: string) {
+  const [view, setView] = useState<{path:string; hash:string; revision:string; state:View<T>}>();
   const watcher = useRef<Controls | undefined>(undefined);
   useEffect(() => {
     if (!path || !hash) { setView(undefined); return; }
-    const current = watch(path, hash, state => setView({path, hash, state}));
+    const current = watch(path, hash, state => setView({path, hash, revision, state}));
     watcher.current = current;
     return () => {
       current.stop();
       watcher.current = undefined;
     };
-  }, [path, hash, watch]);
+  }, [path, hash, watch, revision]);
   // 切换方案到下一次 effect 之间，不能拿旧版报告给新版背书。
-  const state: View<T> = view && view.path === path && view.hash === hash ? view.state : {status:'checking'};
+  const state: View<T> = view && view.path === path && view.hash === hash && view.revision === revision
+    ? view.state : {status:'checking'};
   return {state, busy: !!path && (state.status === 'checking' || pending(state)),
     confirm: () => watcher.current?.confirm(), refresh: () => watcher.current?.refresh()};
 }
 
 export function useProjectTests(base: string, slot: string | undefined, hash: string | undefined,
-  python: boolean, javascript: boolean, onBusy: (value: boolean) => void) {
+  python: boolean, javascript: boolean, onBusy: (value: boolean) => void, revision = '') {
   const path = (kind: string) => slot && hash ? base + '/' + kind + '/' + encodeURIComponent(slot) : '';
-  const tests = useTests<ProjectTestState>(python ? path('project-tests') : '', hash, watchProjectTests);
-  const page = useTests<PageTestState>(javascript ? path('page-tests') : '', hash, watchPageTests);
+  const tests = useTests<ProjectTestState>(python ? path('project-tests') : '', hash, watchProjectTests, revision);
+  const page = useTests<PageTestState>(javascript ? path('page-tests') : '', hash, watchPageTests, revision);
   // 刷新后两项检查可能同时恢复。最后一项结束时再释放操作按钮。
   const notify = useRef(onBusy);
   notify.current = onBusy;
@@ -117,6 +118,7 @@ export function pageOutcome(state?: PageView) {
 
 type Props = {
   slot: string;
+  embedded?: boolean;
   state?: View<ProjectTestState>;
   page?: PageChecks;
   inventoryUnknown?: boolean;
@@ -206,12 +208,12 @@ export function ProjectTests(props: Props) {
   const canRun = rerunnable && !!state && 'planId' in state && !!state.planId;
   const retry = state?.status === 'offline' || state?.status === 'blocked' || (rerunnable && !canRun);
   const extra = state && 'extra' in state ? state.extra : 0;
-  const summary = verdict(props, report, extra);
+  const summary = !props.embedded && verdict(props, report, extra);
   return <section className="project-tests" aria-label={'方案 ' + slot + ' 的项目补测'}>
-    <div role="status">
+    {!props.embedded && <div role="status">
       <strong>项目补测 · 方案 {slot}</strong>
       {summary && <p className="project-test-verdict">{summary}</p>}
-    </div>
+    </div>}
     {state && <div className="project-test-main">
       <div role="status">
         <strong>Python 测试</strong>

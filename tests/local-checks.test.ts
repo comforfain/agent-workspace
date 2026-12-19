@@ -78,6 +78,10 @@ test('复测缺项、跳过、另一个文件通过，都不能证明上次的�
     const result = rechecked(current, previous)
     assert.equal(notVerified(result), true)
     assert.equal(result.checks.filter(c => c.file === 'old.js' && c.id === 'syntax' && c.status === 'skip').length, 1)
+    const repeated = rechecked(current, result)
+    assert.equal(notVerified(repeated), true, '连续复查也不能把未核实的问题当作已解决')
+    assert.equal(repeated.checks.filter(c => c.unverified).length, 1)
+    assert.equal(notVerified(rechecked(report('A', check('syntax', 'pass', 'old.js')), repeated)), false)
     assert.equal(recommendChecks([result], 'pass').choice, undefined)
     assert.equal(notVerified(current), false, '不能修改缓存中的原报告')
     assert.deepEqual(localFindings(result), [], '缺项不能作为可发给助手的修复建议')
@@ -96,6 +100,19 @@ function snapshot(source: string): CandidateSnapshot {
   const files: CandidateSnapshot['files'] = [{path:'test.js', status:'added', mode:'100644', content, hash}]
   return {baseCommit, files, hash:snapshotHash(baseCommit, files)}
 }
+
+test('主动复查绕过同一快照的缓存，重新检查并替换报告，取消时不覆盖原结果', async () => {
+  const source = snapshot('export const refresh = ;')
+  const first = await inspectResult('no-repository', source, 'A')
+  assert.equal(first.checks.find(c => c.id === 'syntax')?.status, 'fail')
+  assert.strictEqual((await inspectResult('no-repository', source, 'B')).checks, first.checks)
+  const renewed = await inspectResult('no-repository', source, 'B', undefined, {refresh:true})
+  assert.notStrictEqual(renewed.checks, first.checks)
+  assert.deepEqual(renewed.checks, first.checks)
+  assert.equal(renewed.slot, 'B')
+  await assert.rejects(inspectResult('no-repository', source, 'A', AbortSignal.abort(), {refresh:true}), {name:'AbortError'})
+  assert.strictEqual((await inspectResult('no-repository', source, 'A')).checks, renewed.checks)
+})
 
 test('只用内存里的新增文件检查语法，跨方案复用不会串错版本', async () => {
   const original = snapshot('export const title = "fixture";')

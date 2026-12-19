@@ -1,0 +1,109 @@
+.task-brief { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.brief-title, .brief-title button, .copy-step, .copy-safety, .copy-step button, .method-title {
+  display: flex; align-items: center;
+}
+.brief-title { gap: 12px; justify-content: space-between; }
+.task-brief .brief-title h2 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  min-width: 0; color: var(--ink); font-size: clamp(21px, 2.2cqi, 26px); line-height: 1.4; text-wrap: pretty;
+}
+.brief-title button {
+  gap: 6px; flex: none; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink); font-size: 13px; font-weight: 550;
+}
+.brief-title button:hover, .brief-title button[aria-expanded=true] { color: var(--action); background: var(--soft); }
+.brief-title .glyph { width: 15px; }
+.brief-title [aria-expanded=true] .glyph { transform: rotate(180deg); }
+.brief-details {
+  margin-top: 14px; max-height: min(40vh, 26rem); overflow: auto; overscroll-behavior: contain;
+  border-left: 2px solid var(--action-line); padding-left: 16px;
+}
+.brief-details:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.task-brief .task-requirements {
+  margin: 0; padding: 0 10px 0 0; gap: 10px 24px; font-size: 14px; line-height: 1.65;
+}
+.task-requirements code { user-select: all; }
+.brief-excerpt {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin-top: 5px; max-width: 64em; color: var(--muted); font-size: 14px; line-height: 1.65;
+}
+.copy-step { gap: 14px 18px; flex-wrap: wrap; padding: 8px 0; }
+.copy-symbol, .method-mark { display: grid; place-items: center; flex: none; }
+.copy-symbol { width: 42px; height: 42px; border-radius: 10px; align-self: flex-start; background: var(--soft); color: var(--action); }
+.copy-symbol .glyph { width: 23px; height: 23px; }
+.copy-info { flex: 1 1 300px; }
+.copy-info h3 { font-size: 17px; margin: 0 0 5px; }
+.copy-step[data-retry=true] .copy-symbol { color: #854e20; background: #fff2da; }
+.copy-step p { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.copy-step .copy-safety { gap: 5px; color: var(--action); font-weight: 550; }
+.copy-safety .glyph { width: 14px; height: 14px; }
+.copy-step button.primary, .task-main .approval-panel button.primary { gap: 10px; padding: 11px 17px; font-size: 14px; }
+.copy-step button.primary { margin-left: auto; }
+.copy-step button .glyph { width: 16px; transform: rotate(45deg); }
+.task-method { margin: 16px 0; container: method / inline-size; }
+.method-draft { margin: 0; }
+.manual-goal .method-draft { margin-top: 14px; }
+.task-method header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 10px; }
+.task-method header h3 { margin: 0; }
+.method-draft header h3 { font-size: 15px; font-weight: 600; }
+.task-method p { font-size: 13px; color: var(--muted); line-height: 1.65; }
+.task-method p strong { color: var(--action); margin-right: 8px; white-space: nowrap; }
+.task-method p strong + strong { color: var(--muted); border-left: 1px solid var(--line-strong); padding-left: 8px; }
+.task-method [role=status] { margin-top: 8px; color: #854e20; }
+.method-options {
+  display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px;
+}
+.method-options button {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto 1fr auto;
+  gap: 4px 10px; min-width: 0; padding: 11px clamp(11px, 1.8cqi, 18px); text-align: left;
+  line-height: 1.5; font-size: 15px; color: var(--ink);
+  background: white; border: 1px solid var(--line); border-radius: 12px;
+}
+.method-options button[aria-pressed=false]:hover:enabled { border-color: var(--action-border); background: var(--paper); }
+.method-options button[aria-pressed=true] {
+  border-color: var(--action); background: var(--soft); color: var(--action);
+  box-shadow: inset 0 0 0 .5px var(--action);
+}
+.method-options button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.method-title { gap: 8px; }
+.method-title .glyph { color: var(--action); }
+.method-options small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; text-wrap: pretty; }
+.method-fit { display: block; color: var(--ink); font-weight: 550; margin-bottom: 2px; }
+.method-options .method-cost { font-size: 12px; font-weight: 550; }
+.method-options [aria-pressed=true] .method-cost { color: var(--action); }
+.method-mark { grid-area: 1 / 2; align-self: center; width: 17px; height: 17px; border: 1px solid var(--control-line); border-radius: 50%; }
+.method-options [aria-pressed=true] .method-mark { border-color: var(--action); background: var(--action); color: white; }
+.method-mark .glyph { width: 13px; stroke-width: 2.7; }
+.task-main .approval-panel .agent-picker { padding: 12px 18px 18px; border-radius: 12px; background: #fff; }
+.task-main .approval-panel .agent-picker legend { color: var(--action); }
+.task-main .approval-panel .agent-picker:last-child legend { color: #864b26; }
+.unfinished-plans {
+  background: #fff7e9; border: 1px solid #ecd4ae; color: #734320; font-size: 14px;
+  line-height: 1.65; padding: 15px 18px; border-radius: 12px; margin: 0 0 16px;
+}
+.unfinished-row { display: grid; grid-template-columns: 8em minmax(0,1fr); gap: 3px 10px; }
+.unfinished-row + .unfinished-row { margin-top: 8px; }
+.unfinished-row.recorded-changes { color: #215f50; }
+.unfinished-plans details { grid-column: 2; font-size: 13px; }
+.unfinished-plans summary { cursor: pointer; width: fit-content; }
+.unfinished-plans .task-prose { max-height: 10em; overflow: auto; }
+.unfinished-next { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px;
+  border-top: 1px solid #ebdcc4; padding-top: 11px; font-size: 13px; }
+.unfinished-next p { flex: 1 1 330px; }
+.task-main .preview-pending { margin-bottom: 14px; }
+@media (max-width: 680px) {
+  .unfinished-row { display: block; }
+}
+/* 聊天侧栏比主任务页窄，按选择器实际宽度切换排列。 */
+@container method (max-width: 620px) {
+  .method-options { grid-template-columns: minmax(0,1fr); gap: 7px; }
+  .method-options button { grid-template-columns: minmax(0,1fr) auto auto; grid-template-rows: auto auto; gap: 2px 10px; padding: 8px 12px; }
+  .method-options .method-cost { grid-area: 1 / 2; align-self: center; }
+  .method-fit { display: inline; margin-right: 10px; }
+  .method-mark { grid-area: 1 / 3; }
+}
+@container method (max-width: 360px) {
+  .method-options button { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; }
+  .method-options .method-cost { grid-area: 3 / 1 / 4 / -1; }
+  .method-mark { grid-area: 1 / 2; }
+}

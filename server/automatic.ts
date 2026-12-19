@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { cannotRecommend, inProgress, needsRepair, type AutomaticCheck, type AutomaticResult, type AutomaticStatus } from '../shared/automatic.ts'
 import { inspectionVersion, type PreviewItem } from '../shared/preview.ts'
@@ -17,6 +17,7 @@ import type { ExecutionOptions } from './execution-coordinator.ts'
 import { httpError, inputString } from './http-input.ts'
 import { readPreviewSnapshot } from './preview-source.ts'
 import { prepareWorkspaces, workspacePlans } from './task-routes.ts'
+import { taskKey } from './task-key.ts'
 import type { Task } from './task-store.ts'
 import { inspectBase } from './worktrees.ts'
 
@@ -41,16 +42,6 @@ const acceptance = '满足用户描述的主要使用场景。提供 Preview.tsx
   '预览不依赖网络、计时器、其他第三方库或浏览器 API。不要改动与需求无关的文件。'
 const keys = ['confirmWorkspaces', 'confirmWrite', 'confirmCheck', 'confirmAdvice']
 const changed = () => httpError(409, '工作区内容已变化，已停止自动比较。请重新读取并核对各版。')
-
-// 同一次点击生成的请求号只对应一个持久任务。服务重启后也只能找回它，绝不续费重跑。
-function taskKey(projectId: string, requestId: unknown) {
-  if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId)) {
-    throw httpError(400, '缺少有效的启动请求编号。')
-  }
-  const digest = createHash('sha256').update(JSON.stringify([projectId, requestId])).digest('hex')
-  return [digest.slice(0, 8), digest.slice(8, 12), '8' + digest.slice(13, 16),
-    'a' + digest.slice(17, 20), digest.slice(20, 32)].join('-')
-}
 
 export function registerAutomatic(app: FastifyInstance, options: Options) {
   const { store, scheduler, agents, onChange, dataDir, desktopRoot } = options
@@ -190,6 +181,15 @@ export function registerAutomatic(app: FastifyInstance, options: Options) {
     set(id, {stage: 'complete', message})
   }
 
+  // 只查已保存的任务。重启后运行阶段可能已丢失，不能据此判断是否完成或重新启动。
+  app.get<{ Params: { id: string; requestId: string } }>('/api/projects/:id/automatic-requests/:requestId', async (request, reply) => {
+    const project = store.getProject(request.params.id)
+    if (!project) throw httpError(404, '找不到项目。')
+    const task = store.tasks.get(taskKey('automatic', project.id, request.params.requestId))
+    reply.header('Cache-Control', 'no-store')
+    return { taskId: task?.projectId === project.id ? task.id : null }
+  })
+
   app.post<Route>('/api/projects/:id/automatic', async (request, reply) => {
     const project = store.getProject(request.params.id)
     if (!project) throw httpError(404, '找不到项目。')
@@ -205,7 +205,7 @@ export function registerAutomatic(app: FastifyInstance, options: Options) {
       throw httpError(400, '请明确选择是否允许自动融合、三版推荐和按需优化。')
     }
     const goal = inputString(body, 'goal', 10000)
-    const id = taskKey(project.id, body.requestId)
+    const id = taskKey('automatic', project.id, body.requestId)
     const found = () => {
       const existing = store.tasks.get(id)
       if (existing && (existing.projectId !== project.id || existing.goal !== goal)) {
@@ -355,6 +355,7 @@ export function registerAutomatic(app: FastifyInstance, options: Options) {
   return {
     status,
     stop,
+    get busy() { return jobs.size > 0 },
     preview(record: Competition, items: PreviewItem[]) {
       const result = entries.get(record.taskId)?.result
       if (result && !record.acceptance && !record.fusion && result.version === inspectionVersion(items)) return result

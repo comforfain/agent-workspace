@@ -81,6 +81,9 @@ test('并行写授权、基准预检、跨会话占位、真实 Git 差异、双
   await writeFile(path.join(lanePath,'demo.txt'),original)
   await post(base + '/handoffs',{target:'both',text:'共同需求',expectedRevision:0})
   await post(base + '/handoffs',{target:'A',text:'单独私有交接',expectedRevision:1})
+  assert.equal((await post(url,{confirmWrite:true, expectedHandoffRevision:'0'})).statusCode,400)
+  assert.equal((await post(url,{confirmWrite:true, expectedHandoffRevision:0})).statusCode,409)
+  assert.equal(calls.length,0)
   // 路线 A 有效、B 无效时必须整组拒绝，不能先启动 A 或留下半轮执行记录。
   const A = { agentId: 'codex', ...codexModel }
   for (const [assignments, expected] of [
@@ -270,7 +273,7 @@ test('并行写授权、基准预检、跨会话占位、真实 Git 差异、双
   assert.equal(calls.length, 2)
   assert.equal((await git('status', '--porcelain')).stdout, '')
   const next = await newTask()
-  assert.equal((await post(next.url,{confirmWrite:true})).statusCode,202)
+  assert.equal((await post(next.url,{confirmWrite:true,expectedHandoffRevision:0})).statusCode,202)
   assert.equal((await post(next.url + '/cancel')).statusCode,200)
   assert.equal((await result(next.url)).status,'cancelled')
   const last = await newTask()

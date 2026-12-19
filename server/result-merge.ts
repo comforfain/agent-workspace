@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { MergeOperation } from '../shared/merge.ts'
-import type { PairRun } from '../shared/pair.ts'
+import { soloWritten, type PairRun } from '../shared/pair.ts'
 import { notVerified } from '../shared/local-checks.ts'
 import type { ProjectTrialTarget } from '../shared/project-trial.ts'
 import { candidatePlan } from './acceptance.ts'
@@ -73,13 +73,20 @@ export function resultSource(options: ResultOptions, task: Task, project: string
     const round = run?.rounds.at(-1)
     const workspace = task.workspaces.find(w => w.slot === 'A')
     if (record || !run?.finishedAt || !workspace || run.id !== candidateId || run.id !== executionId ||
-        (run.stage !== 'passed' && run.stage !== 'attention') || !round?.review || round.snapshotHash !== target.snapshotHash ||
-        (round.localReport && (round.localReport.slot !== 'A' || round.localReport.snapshotHash !== round.snapshotHash)) ||
-        (run.stage === 'passed') !== (round.review.verdict === 'pass' && !(round.localReport && notVerified(round.localReport)))) throw stale()
+        !round || round.snapshotHash !== target.snapshotHash ||
+        (round.localReport && (round.localReport.slot !== 'A' || round.localReport.snapshotHash !== round.snapshotHash))) throw stale()
+    if (run.mode === 'solo') {
+      if (!soloWritten(run)) throw stale()
+      evidence = ['solo', run.finishedAt, run.stage, round.archiveHash, round.localReport]
+    } else {
+      if (!run.reviewer || (run.stage !== 'passed' && run.stage !== 'attention') || !round.review ||
+          (run.stage === 'passed') !== (round.review.verdict === 'pass' && !(round.localReport && notVerified(round.localReport)))) throw stale()
+      // 旧双人结果的凭据必须保持一致，确保此前的采用记录仍然可以核对和回退。
+      evidence = [run.finishedAt, run.stage, run.rounds.length, round.review]
+    }
     choice = 'A'
     files = round.files
     paths = task.workspaces.map(w => w.path)
-    evidence = [run.finishedAt, run.stage, run.rounds.length, round.review]
     read = () => captureSnapshot(project, checkedWorkspace(dataDir, desktopRoot, project, taskId, workspace), task.baseCommit)
   }
   if (!files.length || files.length > snapshotLimits.files) throw stale()

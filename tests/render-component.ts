@@ -8,7 +8,8 @@ export async function loadComponent<T>(entryPath: string): Promise<T> {
     root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, logLevel: 'silent',
     build: {
       ssr: entryPath, write: false,
-      rolldownOptions: { output: { format: 'esm', paths: id => import.meta.resolve(id) } },
+      // data URL 没有可用于解析同目录共享块的路径，组件测试在内存中合并为单个模块。
+      rolldownOptions: { output: { format: 'esm', codeSplitting: false, paths: id => import.meta.resolve(id) } },
     },
   })
   assert.ok('output' in bundle)

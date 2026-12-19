@@ -12,8 +12,8 @@ export function listenForPick(doc: Document, size: PickTarget['size'], actions: 
   const options = {capture: true, signal: controller.signal};
   const style = doc.createElement('style');
   style.textContent = '*{cursor:crosshair!important;user-select:none!important;touch-action:pan-x pan-y pinch-zoom}' +
-    '[data-aw-highlight]{outline:3px solid #008b68!important;outline-offset:-2px!important;' +
-    'box-shadow:inset 0 0 0 9999px #13b98d24,0 0 0 2px white!important}';
+    '[data-aw-highlight]{outline:3px solid #4056aa!important;outline-offset:-2px!important;' +
+    'box-shadow:inset 0 0 0 9999px #506dcb24,0 0 0 2px white!important}';
   doc.head.append(style);
   doc.querySelectorAll('[data-aw-highlight]').forEach(node => node.removeAttribute('data-aw-highlight'));
   doc.querySelectorAll('h1,h2,h3,h4,h5,h6,article,section,li,img,a,label,[data-aw-click]').forEach(node => {

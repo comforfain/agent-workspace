@@ -240,6 +240,10 @@ export class CompetitionStore {
     return { run, reviews, review: reviews.at(-1) }
   }
 
+  verifiedSnapshot(run:AcceptanceRun, lane:AcceptanceRun['lanes'][number]) {
+    return this.verification.verifiedSnapshot(run,lane)
+  }
+
   // 建议只依据当前轮次的已验证快照。原生会话摘要、命令和验收样例均不属于评审输入。
   adviceSnapshots(taskId: string, roundId: string, runId: string) {
     const invalid = () => httpError(409, '各方案需有同一轮完整、有效的验收快照，请先重新验收。')

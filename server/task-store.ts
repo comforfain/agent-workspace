@@ -36,6 +36,7 @@ export interface Task {
 }
 type TaskRow = Omit<Task, 'workspaces' | 'handoffs'>
 type WorkspacePlan = Omit<TaskWorkspace, 'sessionId'>
+export type TaskRequest = {key: string; inputHash: string; sourceHash: string}
 
 function handoffDirectory(root: string, task: TaskRow, revision: number) {
   if (!path.isAbsolute(root)) throw new StoreError(400, '交接目录必须为绝对路径。')
@@ -69,6 +70,11 @@ export class TaskStore {
           error TEXT, createdAt TEXT NOT NULL, approvedAt TEXT
         ) STRICT;
         CREATE INDEX IF NOT EXISTS tasks_per_project ON tasks(projectId);
+        CREATE TABLE IF NOT EXISTS task_requests (
+          requestKey TEXT PRIMARY KEY, taskId TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+          inputHash TEXT NOT NULL CHECK(length(inputHash)=64),
+          sourceHash TEXT NOT NULL CHECK(length(sourceHash)=64)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS task_workspaces (
           taskId TEXT NOT NULL REFERENCES tasks(id), slot TEXT NOT NULL CHECK (slot IN ('A','B')),
           path TEXT NOT NULL, pathKey TEXT NOT NULL UNIQUE, branch TEXT NOT NULL,
@@ -128,8 +134,13 @@ export class TaskStore {
   get(id: string): Task | undefined { return this.readTasks('id', id)[0] }
   list(projectId: string): Task[] { return this.readTasks('projectId', projectId) }
 
+  request(key: string) {
+    const row = this.db.prepare('SELECT taskId,inputHash,sourceHash FROM task_requests WHERE requestKey=?').get(key)
+    if (row) return {taskId:String(row.taskId), inputHash:String(row.inputHash), sourceHash:String(row.sourceHash)}
+  }
+
   create(projectId: string, title: string, goal: string, acceptance: string, baseCommit: string, targetBranch?: string,
-    id: string = randomUUID()): Task {
+    id: string = randomUUID(), request?: TaskRequest): Task {
     if (!this.db.prepare('SELECT id FROM projects WHERE id=?').get(projectId)) throw new StoreError(404, '找不到项目。')
     if (!title.trim() || !goal.trim() || !acceptance.trim()) throw new StoreError(400, '请填写标题、任务目标与验收标准。')
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(baseCommit)) throw new StoreError(400, '任务需要完整的基准提交。')
@@ -137,6 +148,12 @@ export class TaskStore {
       this.db.prepare(`INSERT INTO tasks(id,projectId,title,goal,acceptance,baseCommit,status,createdAt)
         VALUES(?,?,?,?,?,?,'awaiting_approval',?)`).run(id, projectId, title.trim(), goal.trim(), acceptance.trim(), baseCommit, new Date().toISOString())
       if (targetBranch) this.db.prepare('INSERT INTO task_targets(taskId,branch,head) VALUES (?,?,?)').run(id, targetBranch, baseCommit)
+      if (request) {
+        // 与任务一起提交。相同编号已占用时，整笔事务回滚，包括刚登记的分支。
+        const saved = this.db.prepare(`INSERT INTO task_requests(requestKey,taskId,inputHash,sourceHash)
+          VALUES(?,?,?,?) ON CONFLICT(requestKey) DO NOTHING`).run(request.key,id,request.inputHash,request.sourceHash)
+        if (!saved.changes) throw new StoreError(409, '该请求已受理，请重新核对已保存的任务。')
+      }
     })
     return this.get(id)!
   }

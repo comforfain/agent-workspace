@@ -1,0 +1,7 @@
+.task-order {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; flex-shrink: 0;
+  color: var(--muted); font-size: 13px; cursor: pointer; user-select: none;
+}
+.task-order input { width: 14px; height: 14px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.task-order:hover, .task-order:has(:checked) { color: var(--action-hover); }
+.task-next-step { display: block; font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.55; }

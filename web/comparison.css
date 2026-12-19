@@ -10,23 +10,24 @@
 .metrics-scroll { overflow-x: auto; border-radius: 8px; border: 1px solid var(--line); background: white; }
 .model-metrics { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; font-variant-numeric: tabular-nums; }
 .model-metrics th, .model-metrics td { padding: 7px 12px; vertical-align: middle; border-right: 1px solid var(--line); }
-.model-metrics thead th { background: #eaf0e7; padding-block: 10px; }
+.model-metrics thead th { background: var(--hover); padding-block: 10px; }
 .model-metrics tbody :is(th, td) { border-top: 1px solid var(--line); }
 .model-metrics tr > :last-child { border-right: 0; }
 .model-metrics tr > :first-child { position: sticky; left: 0; width: 104px; font-weight: 600; font-size: 12px; }
-.model-metrics tbody th { background: #f7f9f5; }
-.model-metrics tbody tr:hover > * { background-color: #f0f5ee; }
+.model-metrics tbody th { background: var(--paper); }
+.model-metrics tbody tr:hover > * { background-color: var(--hover); }
 .model-metrics small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
 .metric-heading { gap: 2px 8px; }
 .model-metrics code, .diff-snapshot code { font: 12px/1.4 ui-monospace, Consolas, monospace; }
-.run-passed { color: #1e6b40; }
+.run-passed { color: var(--action); }
+.diff-counts .run-passed { color: #1e6b40; }
 .run-issue, .model-metrics .run-issue small, .diff-limit { color: #984323; }
 .diff-toolbar { margin-top: 6px; }
 .diff-toolbar label { min-width: 0; flex: 1 1 220px; white-space: nowrap; font-weight: 600; }
-.diff-toolbar select, .diff-toolbar button { border: 1px solid #cdd9cb; background: #fff; color: var(--ink); border-radius: 5px; padding: 5px 8px; min-height: 32px; }
+.diff-toolbar select, .diff-toolbar button { border: 1px solid var(--line-strong); background: #fff; color: var(--ink); border-radius: 5px; padding: 5px 8px; min-height: 32px; }
 .diff-toolbar select { min-width: 0; width: 100%; flex: 1; text-overflow: ellipsis; font: 12px ui-monospace, Consolas, monospace; }
 .diff-toolbar > div { font-size: 12px; font-variant-numeric: tabular-nums; }
-.diff-toolbar button:hover:enabled, .diff-toolbar button[aria-pressed=true] { background: var(--soft); border-color: #9fb49c; }
+.diff-toolbar button:hover:enabled, .diff-toolbar button[aria-pressed=true] { background: var(--soft); border-color: var(--control-line); }
 .diff-panes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 10px; overflow-x: auto; }
 .diff-pane { min-width: 0; align-self: start; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: #fff; }
 .diff-pane header { padding: 10px 12px 0; }
@@ -38,7 +39,7 @@
 .diff-pane pre { margin: 0; padding: 5px 0; max-height: min(50vh, 26rem); overflow: auto; border-top: 1px solid var(--line); font: 12px/1.65 ui-monospace, Consolas, monospace; tab-size: 2; }
 .diff-pane pre > span { display: block; padding: 0 10px; min-width: 100%; width: max-content; }
 .diff-panes.wrap pre > span { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
-.diff-pane pre:focus-visible, .metrics-scroll:focus-visible, .diff-panes:focus-visible { outline: 2px solid #37835d; outline-offset: -2px; }
+.diff-pane pre:focus-visible, .metrics-scroll:focus-visible, .diff-panes:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .diff-meta { color: var(--muted); }
 .diff-range { background: #ecf2f7; color: #375b79; }
 .diff-insert { background: #e3f4e7; color: #205a36; }

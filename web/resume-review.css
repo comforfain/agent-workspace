@@ -1,0 +1,21 @@
+.resume-review {
+  container: resume-review / inline-size;
+  margin: 16px 0 10px; padding: 14px 16px; border-radius: 12px;
+  background: var(--soft); border: 1px solid var(--action-line); color: var(--ink);
+}
+.resume-review-heading, .resume-review-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px;
+}
+.resume-review-heading > div, .resume-review-actions > span { flex: 1 1 280px; }
+.resume-review button { margin-left: auto; }
+.resume-review strong { font-size: 15px; }
+.resume-review p { margin: 0; }
+.resume-review-heading p, .resume-review-options { color: var(--text); font-size: 13px; line-height: 1.7; }
+.resume-review-options { display: grid; grid-template-columns: minmax(0,1fr); margin-top: 14px; gap: 10px; }
+.resume-review-actions { padding-top: 12px; border-top: 1px solid var(--action-line); }
+.resume-review-actions button { font-size: 14px; }
+@container resume-review (min-width: 580px) {
+  .resume-review .agent-picker { grid-template-columns: 1fr 1.55fr 1fr; gap: 6px 14px; }
+  .resume-review .agent-picker label { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .resume-review .agent-picker p { grid-column: 1 / -1; }
+}

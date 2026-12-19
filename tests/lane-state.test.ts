@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import type {Candidate, CandidateExecution, Competition} from '../server/competition-store.ts'
-import {laneStates} from '../web/lane-state.ts'
+import {issueMessage, laneStates} from '../web/lane-state.ts'
+import {modelDeniedMessage} from '../shared/model-access.ts'
 
 function candidate(slot: string, status: CandidateExecution['status'] = 'succeeded'): Candidate {
   const finished = !['running', 'verifying', 'cancelling'].includes(status)
@@ -21,6 +22,46 @@ function round(...candidates: Candidate[]): Competition {
     finishedAt: null, model: 'unused', reasoningEffort: null, handoffRevision: null,
   }
 }
+
+test('直接解释终端、网络、登录、额度和频率限制，不带出原始应答、地址或诊断信息', () => {
+  const failed = candidate('A','failed').executions[0]
+  const cases: [string,RegExp][] = [
+    ['Codex Windows 写入沙盒未就绪，本轮未启动。secret\nCryptUnprotectData failed: 2148073483', /Windows.*终端.*账号/],
+    ['CryptUnprotectData failed: 2148073483', /Windows.*终端/],
+    ['Codex Windows 只读沙盒未就绪，未调用模型。secret', /Windows.*运行环境.*没有启动/],
+    ['getaddrinfo ENOTFOUND secret.example', /检查网络/],
+    ['error sending request for url (https://secret.example)', /检查网络/],
+    ['Your access token could not be refreshed because secret', /登录状态/],
+    ["You've hit your usage limit. See secret", /可用额度不足/],
+    [JSON.stringify({type:'turn.failed',error:{status:401,error:{code:'token_expired',message:'secret'}}}), /登录状态/],
+    [JSON.stringify({status:401,error:{code:'invalid_api_key',message:'secret'}}), /检查.*密钥/],
+    [JSON.stringify({status:'429',error:{type:'usage_limit_reached',details:'secret'}}), /可用额度不足/],
+    [JSON.stringify({status:429,error:{code:'insufficient_quota',message:'secret'}}), /可用额度不足/],
+    [JSON.stringify({status:429,error:{code:'rate_limit_exceeded',message:'secret'}}), /请求太多/],
+    [modelDeniedMessage('model-A'), /用不了 model-A.*换一个模型/],
+    ['Codex 已返回结果，但进程在 30 秒内未正常退出。', /已回复.*退出.*核对/],
+  ]
+  for (const [error,expected] of cases) {
+    const note = issueMessage({...failed,error})
+    assert.match(note,expected)
+    assert.doesNotMatch(note,/secret|2148073483|CryptUnprotectData|https?:|自动重试/)
+  }
+})
+
+test('不从别的模型、助手回复、矛盾的服务状态和不明原因的 429 猜测失败原因', () => {
+  const failed = candidate('A','failed').executions[0]
+  for (const error of [
+    modelDeniedMessage('model-B'), '助手说 CryptUnprotectData failed: 2148073483', 'secret 429 quota exceeded',
+    '{"status":429}', '{"status":401,"error":{"code":"insufficient_quota"}}',
+    '{"status":429,"error":{"statusCode":401,"code":"token_expired"}}',
+    '{"type":"authentication_error","code":"rate_limit_exceeded"}',
+    '{"role":"assistant","error":{"code":"usage_limit_reached"}}',
+    '{"type":"item.completed","error":{"code":"insufficient_quota"}}',
+    '{"status":{"toString":false},"error":{"code":"insufficient_quota"}}',
+    '{"message":"secret","payload":{"code":"invalid_api_key"}}', '{"error":{"code":"token_expired"',
+  ]) assert.equal(issueMessage({...failed,error}),'这一步没能完成，可以展开看原因。')
+  assert.match(issueMessage({...failed,status:'interrupted',error:'read ECONNRESET'}), /中途停了/)
+})
 
 test('两路始终按 A、B 排列，缺结果和准备阶段不会显示已完成的旧执行', () => {
   const record = round(candidate('B', 'running'), candidate('A'))

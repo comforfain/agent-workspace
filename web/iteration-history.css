@@ -3,14 +3,14 @@
   min-width: 0;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid #cfdfd6;
+  border-top: 1px solid var(--line);
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .iteration-history > summary, .iteration-meta > summary {
   cursor: pointer;
-  color: var(--green);
+  color: var(--action);
   font-weight: 600;
 }
 .iteration-history > summary span {
@@ -38,9 +38,9 @@
 }
 .iteration-entry > header { justify-content: space-between; }
 .iteration-entry > header span, .iteration-meta { color: var(--muted); font-size: 13px; }
-.iteration-entry[data-adopted=true] { border-color: #80b39b; }
+.iteration-entry[data-adopted=true] { border-color: var(--action-border); }
 .iteration-entry[data-adopted=true] > header span {
-  color: var(--green);
+  color: var(--action);
   background: var(--soft);
   padding: 2px 8px;
   border-radius: 6px;

@@ -38,7 +38,7 @@ function ExecutionLog({candidate}: {candidate: Candidate}) {
   </details>;
 }
 
-export function CandidateResult({candidate, fusion}: {candidate: Candidate; fusion?: Fusion}) {
+export function CandidateResult({candidate, fusion, errorReported}: {candidate: Candidate; fusion?: Fusion; errorReported?: boolean}) {
   const lane = candidate.executions.at(-1);
   if (!lane) return <p className="quiet">方案 {candidate.slot} 尚无执行记录。</p>;
   const failed = lane.commands.filter(item => item.exitCode !== 0).length;
@@ -61,7 +61,10 @@ export function CandidateResult({candidate, fusion}: {candidate: Candidate; fusi
       </dl>
     </details>}
     <ExecutionLog candidate={candidate}/>
-    {lane.error && <p className="warning" role="alert">{lane.error}</p>}
+    {lane.error && !errorReported && <details className="lane-commands">
+      <summary>{lane.status === 'failed' ? '查看失败原因' : '查看错误详情'}</summary>
+      <p className="task-prose">{lane.error}</p>
+    </details>}
     {lane.commands.length > 0 && <details className="lane-commands">
       <summary>已执行命令（{lane.commands.length}）{failed > 0 && <span className="run-issue"> · {failed} 个非零退出码</span>}</summary>
       <ol>{lane.commands.map((item, index) => <li key={index}>

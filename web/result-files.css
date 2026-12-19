@@ -1,0 +1,37 @@
+.result-files {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 18px; font-size: 13px;
+  margin: 10px 0 14px; color: var(--text); line-height: 1.5; overflow-wrap: anywhere;
+}
+.result-files .glyph, .result-archive .glyph { width: 16px; height: 16px; }
+.result-folders, .result-package, .result-archive {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 12px; min-width: 0;
+}
+.result-folders:has(.file-paths, .file-notice) { flex-basis: 100%; }
+.result-folders button, .result-archive a {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; color: var(--action-hover);
+  font-size: 13px; border-radius: 8px; background: white; font-weight: 600; line-height: 1.45;
+  text-decoration: none; border: 1px solid var(--line-strong);
+}
+.result-folders button:hover:enabled, .result-archive a:hover { background: var(--soft); border-color: var(--action-line); }
+.result-archive a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.result-archive a[aria-disabled=true] { cursor: wait; opacity: .65; }
+.result-archive > span:not(.file-notice) { font-size: 12px; color: var(--muted); }
+.result-folders .file-path-toggle, .file-paths button {
+  font-weight: 500; background: transparent; padding: 6px; border-color: transparent;
+}
+.file-path-toggle .glyph { width: 13px; }
+.file-path-toggle[aria-expanded=true] .glyph { transform: rotate(180deg); }
+.file-notice { flex-basis: 100%; font-size: 13px; color: var(--text); }
+.file-notice[role=alert] { color: #893b1e; }
+.file-paths {
+  width: 100%; padding: 8px 12px; border-radius: 10px; background: white; border: 1px solid var(--line);
+}
+.file-paths > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.file-paths > div + div { border-top: 1px solid var(--line); }
+.file-paths code { font-size: 13px; overflow-wrap: anywhere; user-select: all; flex: 1 1 240px; }
+@media (max-width: 660px) {
+  .result-files { gap: 6px; }
+  .result-folders, .result-archive { gap: 6px; }
+  .file-paths code { order: 1; flex-basis: 100%; padding: 2px 0 6px; }
+  .file-paths button { margin-left: auto; }
+}

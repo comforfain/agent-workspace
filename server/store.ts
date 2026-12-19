@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { TaskStore } from './task-store.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { TaskStore, type TaskStatus } from './task-store.ts';
 import { CompetitionStore } from './competition-store.ts';
 import { WebVersionStore } from './web-version-store.ts';
 
@@ -14,6 +15,10 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+}
+
+function projectKey(projectPath: string) {
+  return process.platform === 'win32' ? projectPath.toLowerCase() : projectPath;
 }
 
 export interface Session {
@@ -33,8 +38,11 @@ export interface Event {
   runId: string;
   kind: EventKind;
   text: string;
+  slot?: Slot;
   createdAt: string;
 }
+
+export const discussionPrefix = 'discussion:';
 
 export class StoreError extends Error {
   statusCode: number;
@@ -122,17 +130,95 @@ export class Store {
     return this.db.prepare('SELECT id, name, path FROM projects ORDER BY rowid').all() as unknown as Project[];
   }
 
+  // 与 CompetitionStore.get 一样，只认最新一轮的选择。生成 C 之前的选版不能算作本轮决定。
+  listRoundSummaries(projectId: string) {
+    return this.db.prepare(`SELECT t.id taskId, r.id roundId, r.status, v.choice, e.status fusionStatus,
+        (SELECT w.version FROM web_adoptions w WHERE w.roundId=r.id ORDER BY w.revision DESC LIMIT 1) webVersion
+      FROM tasks t JOIN arena_rounds r ON r.taskId=t.id
+      LEFT JOIN candidates c ON c.roundId=r.id AND c.slot='C'
+      LEFT JOIN candidate_executions e ON e.rowid=(
+        SELECT max(rowid) FROM candidate_executions WHERE candidateId=c.id)
+      LEFT JOIN acceptance_runs a ON a.rowid=(
+        SELECT max(rowid) FROM acceptance_runs WHERE roundId=r.id)
+      LEFT JOIN candidate_reviews v ON a.legacy=0 AND json_extract(c.origin,'$.baseRunId') IS NOT a.id
+        AND v.rowid=(SELECT max(rowid) FROM candidate_reviews WHERE runId=a.id)
+      WHERE t.projectId=? AND t.status='ready' AND r.finishedAt IS NOT NULL`).all(projectId) as unknown as {
+      taskId:string; roundId:string; status:string; choice:string|null; fusionStatus:string|null; webVersion:string|null;
+    }[];
+  }
+
   getProject(id: string): Project | undefined {
     return this.db.prepare('SELECT id, name, path FROM projects WHERE id = ?').get(id) as unknown as Project | undefined;
   }
 
-  addProject(canonicalPath: string): Project {
+  getProjectByPath(canonicalPath: string): Project | undefined {
+    return this.db.prepare('SELECT id, name, path FROM projects WHERE pathKey = ?')
+      .get(projectKey(path.resolve(canonicalPath))) as unknown as Project | undefined;
+  }
+
+  hasRunningSession(id: string) {
+    return !!this.db.prepare(`SELECT 1 FROM sessions s JOIN runs r ON r.sessionId=s.id
+      WHERE s.projectId=? AND r.status='running' LIMIT 1`).get(id);
+  }
+
+  projectActivity(id: string) {
+    const sessions = Number(this.db.prepare('SELECT count(*) AS total FROM sessions WHERE projectId=?').get(id)!.total);
+    const running = this.hasRunningSession(id);
+    const tasks = this.db.prepare(`SELECT id, baseCommit, status, title, createdAt FROM tasks
+      WHERE projectId=? ORDER BY createdAt DESC, rowid DESC`).all(id) as unknown as
+      {id:string; baseCommit:string; status:TaskStatus; title:string; createdAt:string}[];
+    return {running, sessions, tasks};
+  }
+
+  projectCopies(id: string, taskId?: string) {
+    // A、B 在任务与候选表都可能有记录，先按完整位置去重。网页优化版保留独立编号和原任务编号。
+    return this.db.prepare(`WITH history AS (
+        SELECT t.id taskId, t.baseCommit, r.id roundId FROM tasks t
+        LEFT JOIN arena_rounds r ON r.taskId=t.id WHERE t.projectId=?${taskId === undefined ? '' : ' AND t.id=?'}),
+      copies AS (
+        SELECT h.taskId, h.taskId id, w.slot, w.path, w.branch, h.baseCommit, NULL iteration
+          FROM history h JOIN task_workspaces w ON w.taskId=h.taskId
+        UNION SELECT h.taskId, h.taskId, c.slot, c.path, c.branch, h.baseCommit, NULL
+          FROM history h JOIN candidates c ON c.roundId=h.roundId
+        UNION SELECT h.taskId, i.id, 'web', i.path, 'agent-workspace/'||i.id||'/web', h.baseCommit, i.number
+          FROM history h JOIN web_iterations i ON i.roundId=h.roundId)
+      SELECT c.*, w.sessionId FROM copies c LEFT JOIN task_workspaces w
+        ON w.taskId=c.taskId AND w.slot=c.slot AND w.path=c.path
+      ORDER BY c.taskId,c.slot,c.iteration,c.path,c.branch`).all(...(taskId === undefined ? [id] : [id,taskId])) as unknown as
+      {taskId:string; id:string; slot:Slot | 'C' | 'web'; path:string; branch:string; baseCommit:string;
+        sessionId:string|null; iteration:number|null}[];
+  }
+
+  projectBindings(id: string) {
+    return {...this.projectActivity(id), copies:this.projectCopies(id)};
+  }
+
+  relinkProject(project: Project, target: string, expected: ReturnType<Store['projectBindings']>): Project {
+    if (!path.isAbsolute(target) || path.resolve(target) !== target) throw new StoreError(400, '请核对项目位置。');
+    // 文件检查不能占住数据库。检查结束后在同一次事务里复核原登记和所有任务绑定，再更新一行。
+    return this.transaction(() => {
+      if (expected.running || this.getProject(project.id)?.path !== project.path ||
+          !isDeepStrictEqual(this.projectBindings(project.id), expected)) {
+        throw new StoreError(409, '项目位置或任务已变化，请重新检查后再确认。');
+      }
+      if (this.getProjectByPath(target)) throw new StoreError(409, '新位置已添加到工作台，请核对项目列表。');
+      this.db.prepare('UPDATE projects SET path=?, pathKey=?, name=? WHERE id=?')
+        .run(target, projectKey(target), path.basename(target), project.id);
+      return this.getProject(project.id)!;
+    });
+  }
+
+  addProject(canonicalPath: string, options?: {requireNew: boolean}): Project {
     if (!path.isAbsolute(canonicalPath)) throw new StoreError(400, '项目需要使用绝对路径。');
     const projectPath = path.resolve(canonicalPath);
-    const key = process.platform === 'win32' ? projectPath.toLowerCase() : projectPath;
-    this.db.prepare(`INSERT INTO projects(id, path, pathKey, name) VALUES (?, ?, ?, ?)
+    const key = projectKey(projectPath);
+    const inserted = this.db.prepare(`INSERT INTO projects(id, path, pathKey, name) VALUES (?, ?, ?, ?)
         ON CONFLICT(pathKey) DO NOTHING`).run(randomUUID(), projectPath, key, path.basename(projectPath) || projectPath);
-    return this.db.prepare('SELECT id, name, path FROM projects WHERE pathKey = ?').get(key) as unknown as Project;
+    // 同时打开同一空目录时，只有首次登记可走新建流程。明确选择已有项目后仍能继续使用。
+    if (options?.requireNew && !inserted.changes) {
+      throw new StoreError(409, '这个文件夹已经添加到工作台。可以继续已有项目，或重新选择空文件夹。');
+    }
+    return this.getProjectByPath(projectPath)!;
   }
 
   listSessions(): Session[] {
@@ -154,8 +240,13 @@ export class Store {
   }
 
   listEvents(sessionId: string): Event[] {
-    return this.db.prepare(`SELECT e.id, r.sessionId, e.runId, e.kind, e.text, e.createdAt
+    const events = this.db.prepare(`SELECT e.id, r.sessionId, e.runId, e.kind, e.text, e.createdAt
       FROM runs r JOIN events e ON e.runId = r.id WHERE r.sessionId = ? ORDER BY e.id`).all(sessionId) as unknown as Event[];
+    return events.map(event => {
+      if (!event.runId.startsWith(discussionPrefix) || event.kind === 'user') return event;
+      const {text, slot} = JSON.parse(event.text);
+      return {...event, text, ...(slot && {slot})};
+    });
   }
 
   workspaceSession(taskId: string, slot: Slot): Session & { workspacePath: string } {
@@ -171,10 +262,12 @@ export class Store {
     });
   }
 
-  private insertEvent(sessionId: string, runId: string, kind: EventKind, text: string, createdAt: string): Event {
+  private insertEvent(sessionId: string, runId: string, kind: EventKind, text: string, createdAt: string, slot?: Slot): Event {
     const insert = this.db.prepare('INSERT INTO events(runId, kind, text, createdAt) VALUES (?, ?, ?, ?)');
-    const { lastInsertRowid } = insert.run(runId, kind, text, createdAt);
-    return { id: Number(lastInsertRowid), sessionId, runId, kind, text, createdAt };
+    // 仅双人讨论的非用户事件用结构化载荷，发言人由调度器指定，不能根据助手输出猜测。
+    const payload = runId.startsWith(discussionPrefix) && kind !== 'user' ? JSON.stringify({slot, text}) : text;
+    const { lastInsertRowid } = insert.run(runId, kind, payload, createdAt);
+    return { id: Number(lastInsertRowid), sessionId, runId, kind, text, createdAt, ...(slot && {slot}) };
   }
 
   startRun(sessionId: string, prompt: string, runId: string = randomUUID()): { runId: string; event: Event } {
@@ -196,12 +289,12 @@ export class Store {
     }
   }
 
-  appendEvent(sessionId: string, runId: string, kind: EventKind, text: string): Event {
+  appendEvent(sessionId: string, runId: string, kind: EventKind, text: string, slot?: Slot): Event {
     return this.transaction(() => {
       this.assertActiveRun(sessionId, runId);
       const now = new Date().toISOString();
       this.db.prepare('UPDATE sessions SET updatedAt = ? WHERE id = ?').run(now, sessionId);
-      return this.insertEvent(sessionId, runId, kind, text, now);
+      return this.insertEvent(sessionId, runId, kind, text, now, slot);
     });
   }
 

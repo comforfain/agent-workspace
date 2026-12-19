@@ -4,7 +4,7 @@ import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {loadComponent} from './render-component.ts'
 
-const {ExportControl, downloadExport} = await loadComponent<typeof import('../web/export-control.tsx')>('web/export-control.tsx')
+const {ExportControl, downloadExport, prepareExport, ExportProgress} = await loadComponent<typeof import('../web/export-control.tsx')>('web/export-control.tsx')
 const props = {
   path: '/tasks/abc/preview/versions', competitionId: 'round', version: 'v2', revision: 4,
   baseId: 'iteration-1', name: '优化 1', title: '阅读计划', disabled: false,
@@ -13,11 +13,78 @@ const props = {
 test('导出入口默认折叠，标明采纳范围、格式差别及离线和分享注意事项', () => {
   const html = renderToStaticMarkup(createElement(ExportControl, props))
   assert.match(html, /aria-expanded="false".*导出成品.*只导出已采纳的优化 1，不改项目，不调用模型/)
+  assert.match(html, /导出成品.*HTML.*ZIP.*只导出已采纳的优化 1/)
+  assert.match(html, /不含试用时填写的内容/)
   assert.match(html, /hidden="".*独立网页 HTML.*直接用浏览器打开.*网页和源码 ZIP.*解压后打开 index\.html/)
   assert.match(html, /离线.*支持保存.*原浏览器记录进度.*备份.*含源码.*检查敏感信息/)
   assert.doesNotMatch(html, /<(?:a |iframe|script)|iteration-1|阅读计划/)
   const locked = renderToStaticMarkup(createElement(ExportControl, {...props, disabled: true}))
   assert.doesNotMatch(locked, /<button(?![^>]*disabled)/)
+})
+
+test('导出准备时可以取消，版本冲突后可重新核对，不声称下载已经成功', () => {
+  const controls = {cancel: () => assert.fail(), recheck: () => assert.fail()}
+  const pending = renderToStaticMarkup(createElement(ExportProgress, {...controls,pending:'zip'}))
+  assert.match(pending, /正在准备 ZIP.*取消下载/)
+  const conflict = renderToStaticMarkup(createElement(ExportProgress, {...controls,notice:{text:'版本已变',error:true,conflict:true}}))
+  assert.match(conflict, /role="alert".*版本已变.*重新核对版本/)
+  assert.doesNotMatch(conflict, /下载成功|取消下载/)
+})
+
+test('同一版临时锁定时保留取消提示，切换任务、快照、采纳对象或版本号时重置', () => {
+  const key = ExportControl(props).key
+  assert.equal(ExportControl({...props,disabled:true}).key,key)
+  for (const change of [{path:'/tasks/other/preview/versions'},{competitionId:'other'},{version:'v3'},{revision:5},{baseId:'other'}]) {
+    assert.notEqual(ExportControl({...props,...change}).key,key)
+  }
+})
+
+test('导出 30 秒超时或主动取消时释放等待，迟到的文件不会触发下载，也不会重发', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const slow = Promise.withResolvers<Response>()
+  const request = t.mock.method(globalThis, 'fetch', () => slow.promise)
+  const link = t.mock.method(URL, 'createObjectURL', () => 'blob:late')
+  const controller = new AbortController()
+  const first = prepareExport(props,'html',controller)
+  t.mock.timers.tick(29_999)
+  assert.equal(controller.signal.aborted,false)
+  t.mock.timers.tick(1)
+  assert.equal(controller.signal.aborted,true)
+  assert.match((await first).text,/超时.*重新选择/)
+  const cancelled = new AbortController()
+  const second = prepareExport(props,'html',cancelled)
+  cancelled.abort()
+  assert.match((await second).text,/已取消/)
+  const response = new Response('迟到',{headers:{'Content-Type':'text/html'}})
+  const blob = t.mock.method(response,'blob',async () => new Blob(['old']))
+  slow.resolve(response)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(blob.mock.callCount(),0)
+  assert.equal(link.mock.callCount(),0)
+  assert.equal(request.mock.callCount(),2)
+})
+
+test('导出响应正文卡住时也能取消，409 保留原因并提示核对版本', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const bytes = Promise.withResolvers<Blob>()
+  const response = new Response('zip',{headers:{'Content-Type':'application/zip'}})
+  const reading = t.mock.method(response,'blob',()=>bytes.promise)
+  const request = t.mock.method(globalThis, 'fetch', async () => response)
+  const controller = new AbortController()
+  const pending = prepareExport(props,'zip',controller)
+  await Promise.resolve()
+  assert.equal(reading.mock.callCount(),1)
+  t.mock.timers.tick(30_000)
+  assert.equal(controller.signal.aborted,true)
+  assert.match((await pending).text,/超时/)
+  bytes.resolve(new Blob(['迟到']))
+  request.mock.mockImplementation(async () => Response.json({message:'采纳版已更新'},{status:409}))
+  const stale = await prepareExport(props,'html',new AbortController())
+  assert.equal(stale.conflict,true)
+  assert.equal(stale.error,true)
+  assert.match(stale.text,/采纳版已更新/)
+  assert.equal(request.mock.callCount(),2)
 })
 
 test('两种下载只发送采纳标识及格式，按二进制交给浏览器，文件名可读且不会保留路径或伪扩展名', async t => {

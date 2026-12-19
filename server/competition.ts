@@ -4,11 +4,16 @@ import type { FastifyInstance } from 'fastify'
 import { parseSuite, runAcceptance } from './acceptance.ts'
 import { registerAutomatic } from './automatic.ts'
 import { registerPair } from './pair.ts'
+import { taskOutcomesFor } from './task-outcomes.ts'
 import { continuation, registerContinuation } from './continue-result.ts'
-import { inspectResult, rechecked } from './local-checks.ts'
+import { rechecked } from './local-checks.ts'
+import { appliedLink, registerAppliedRepair, verifyAppliedStart } from './applied-repair.ts'
+import { inspectWithHistory } from './repair-check.ts'
 import { inspectTestInventory } from './test-inventory.ts'
 import { projectTestPlan } from './project-test-plan.ts'
 import { registerProjectTests } from './project-tests.ts'
+import { registerResultCheck } from './result-check.ts'
+import { registerResultSummary } from './result-summary.ts'
 import { pageTestPlan, registerPageTests } from './page-tests.ts'
 import type { LocalReport } from '../shared/local-checks.ts'
 import type { AgentBinding } from './agents.ts'
@@ -33,6 +38,7 @@ import { fusionPrompt } from './fusion-input.ts'
 import { httpError, inputString } from './http-input.ts'
 import { executionCoordinator, type ExecutionOptions } from './execution-coordinator.ts'
 import type { Task } from './task-store.ts'
+import { isFreshStart } from './task-routes.ts'
 import { checkedWorkspace, desktopPlan, ensureWorktree } from './worktrees.ts'
 
 interface Options extends Omit<ExecutionOptions, 'onError' | 'desktopRoot'> {
@@ -70,10 +76,13 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
     implement, execute: coordinator.start, assess: advice.assess, stopImplementation: id => coordinator.get(id)?.stop() })
   const pair = registerPair(app, {...options, desktopRoot, automatic: id => !!automatic.status(id)})
   const results = { ...options, desktopRoot, isAutomating, getPair: pair.get }
+  registerResultCheck(app, results)
+  const resultSummary = registerResultSummary(app, results)
   const projectTests = registerProjectTests(app, projectTestPlan(results), {dataDir:options.dataDir})
   const pageTests = registerPageTests(app, pageTestPlan(results), options.dataDir)
   registerMergeRoutes(app, results)
   registerContinuation(app, results)
+  registerAppliedRepair(app, results)
 
   function taskFor(id: string) {
     const task = store.tasks.get(id)
@@ -117,14 +126,18 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
       competition.workflow = workflowState({ task, competition, verifying: scheduler.has(task.id, 'verify') })
     }
     const link = !competition && continuation(options.dataDir, task.id)
-    const pairRun = competition ? undefined : pair.get(task.id) ?? undefined
+    const pairRun = competition ? undefined : pair.display(task.id) ?? undefined
     // 自动协作与执行中的轮询不扫描整个项目。对照只在本机展示，不写入旧报告、不传给模型。
     const inspect = task.status === 'ready' && (!competition || competition.finishedAt) &&
       (!pairRun || pairRun.finishedAt) && !automatic.status(task.id)
     const testInventory = inspect ? await inspectTestInventory(store.getProject(task.projectId)!.path,
       undefined, undefined, task.baseCommit) : undefined
+    const canOpenSource = link && pairRun?.followUp && link.target.taskId !== task.id &&
+      store.tasks.get(link.target.taskId)?.projectId === task.projectId
     return { competition, pair: pairRun, testInventory,
-      continuation: link ? {choice: link.choice, snapshotHash: link.target.snapshotHash} : undefined }
+      appliedRepair: appliedLink(options.dataDir,task)?.repair,
+      continuation: link ? {choice: link.choice, snapshotHash: link.target.snapshotHash,
+        ...(canOpenSource && {sourceTaskId:link.target.taskId})} : undefined }
   })
   app.get<Route>('/api/tasks/:id/preview', async (request): Promise<PreviewResponse> => {
     if (Object.keys(request.query as object).length) throw httpError(400, '预览只接受任务编号。')
@@ -142,16 +155,17 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
       const localReports: LocalReport[] = []
       const priorReports: LocalReport[] = []
       const manual = !record.fusion && !record.acceptance && !automatic.status(task.id)
+      const baseline = appliedLink(options.dataDir,task)?.repair.baseline
       const items = await Promise.all(record.candidates.map(async candidate => {
         let snapshotHash: string | undefined
         try {
           const current = await readPreviewSnapshot(task, project, options.dataDir, desktopRoot, record, candidate.id)
           snapshotHash = current.snapshot.hash
           if (manual && candidate.executions.at(-1)?.status === 'succeeded') {
-            const latest = await inspectResult(project, current.snapshot, candidate.slot)
+            const latest = await inspectWithHistory(project, current.snapshot, candidate.slot, baseline)
             const original = candidate.executions.length === 2 && !candidate.executions[1].recoveredFrom
               ? store.competitions.originalSnapshot(task.id, candidate.id) : undefined
-            const prior = original && await inspectResult(project, original, candidate.slot)
+            const prior = original && await inspectWithHistory(project, original, candidate.slot, baseline)
             if (prior) priorReports.push(prior)
             localReports.push(rechecked(latest, prior))
           }
@@ -229,17 +243,20 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
     } finally { release(); onChange() }
   })
   async function implement(task: Task, assignments: Map<string, AgentBinding>,
-    automation?: { signal: AbortSignal; hashes: Map<string, string> }, repair = false) {
+    automation?: { signal: AbortSignal; hashes: Map<string, string> }, repair = false, fresh = false) {
     if (task.status !== 'ready' || task.workspaces.length !== 2) throw httpError(409, '请先批准并创建两个工作区。')
     if (continuation(options.dataDir, task.id)) throw httpError(409, '接着改时由 A 修改上一版，B 帮忙检查。请使用双人协作。')
     if (pair.stage(task.id)) throw httpError(409, '此任务已有双人协作记录，请新建任务进行比较。')
     if (store.competitions.get(task.id)) throw httpError(409, '此任务已有并行执行记录，请新建任务进行下一次比较。')
+    const applied = appliedLink(options.dataDir,task)
+    if (fresh && applied) throw httpError(409, '请打开原任务核对修复要求。')
     const runId = randomUUID()
     const release = scheduler.acquire({ taskId: task.id, runId, kind: 'implement',
       slots: task.workspaces.length, paths: [...task.workspaces.map(workspace => workspace.path),
-        ...(repair ? [store.getProject(task.projectId)!.path] : [])] })
+        ...(repair || applied ? [store.getProject(task.projectId)!.path] : [])] })
     try {
       const project = store.getProject(task.projectId)!
+      if (applied) await verifyAppliedStart(results,task,project.path,applied)
       store.competitions.checkTarget(task.id, task.baseCommit, await readTarget(project.path))
       for (const workspace of task.workspaces) {
         const plan = checkedWorkspace(options.dataDir, options.desktopRoot, project.path, task.id, workspace)
@@ -248,11 +265,11 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
       if (coordinator.closed) throw httpError(409, '工作台正在关闭。')
       automation?.signal.throwIfAborted()
       const frozen = taskFor(task.id)
-      if (automation && frozen.handoffs.length) throw httpError(409, '任务说明已更新，请重新确认。')
+      if ((automation || fresh) && frozen.handoffs.length) throw httpError(409, '任务说明已更新，请重新确认。')
       const shared = frozen.handoffs.filter(h => h.target === 'both').sort((a, b) => b.revision - a.revision)[0]
       const record = store.competitions.create(task.id, assignments, shared?.revision, frozen.workspaces, runId)
       const done = coordinator.start(frozen, project.path, record, promptFor(frozen, record.handoffRevision), release,
-        automation?.hashes, automation ? undefined : {repair})
+        automation?.hashes, automation ? undefined : {repair,baseline:applied?.repair.baseline})
       onChange()
       return { record, done }
     } catch (error) {
@@ -262,17 +279,20 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
   }
   app.post<Route>('/api/tasks/:id/competition', async (request, reply) => {
     const task = taskFor(request.params.id)
-    const body = request.body as { confirmWrite?: unknown; assignments?: unknown; confirmRepair?: unknown } | null
+    const body = request.body as {
+      confirmWrite?: unknown; assignments?: unknown; confirmRepair?: unknown; expectedHandoffRevision?: unknown
+    } | null
     if (body?.confirmWrite !== true) {
       throw httpError(400, '请明确批准在两个任务工作区写入文件。')
     }
     if ((body.confirmRepair !== undefined && typeof body.confirmRepair !== 'boolean') ||
-        Object.keys(body).some(key => !['confirmWrite', 'assignments', 'confirmRepair'].includes(key))) {
+        Object.keys(body).some(key => !['confirmWrite', 'assignments', 'confirmRepair', 'expectedHandoffRevision'].includes(key))) {
       throw httpError(400, '并行实现请通过 assignments 指定各路模型。')
     }
     if (inProgress(automatic.status(task.id))) throw httpError(409, '自动协作正在进行。')
+    const fresh = isFreshStart(task, body.expectedHandoffRevision)
     const assignments = options.agents.assignments(['A', 'B'], body.assignments)
-    const { record } = await implement(task, assignments, undefined, body.confirmRepair === true)
+    const { record } = await implement(task, assignments, undefined, body.confirmRepair === true, fresh)
     return reply.code(202).send({ competition: record })
   })
   app.post<Route>('/api/tasks/:id/competition/cancel', async request => {
@@ -406,8 +426,13 @@ export function registerCompetition(app: FastifyInstance, options: Options) {
       return { competition: store.competitions.get(task.id) }
     } finally { release() }
   })
-  return { status: automatic.status, pairStage: pair.stage, async close() {
-    await Promise.all([automatic.close(), coordinator.close(), advice.close(), components.close(), webVersions.close(),
-      pair.close(), trials.close(), projectTests.close(), pageTests.close()])
-  } }
+  return {
+    status: automatic.status, pairStage: pair.stage, listOutcomes: taskOutcomesFor(results),
+    // 这些后台操作在请求返回后仍可运行，部分阶段不持有调度器的工作区锁。
+    get busy() { return automatic.busy || trials.busy || projectTests.busy || pageTests.busy },
+    async close() {
+      await Promise.all([automatic.close(), coordinator.close(), advice.close(), components.close(), webVersions.close(),
+        pair.close(), resultSummary.close(), trials.close(), projectTests.close(), pageTests.close()])
+    }
+  }
 }

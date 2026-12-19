@@ -30,6 +30,34 @@ function setup(t: TestContext) {
   return { root, project, projects, plans, open, ...open() }
 }
 
+test('任务、目标分支和请求回执同事务保存，跨连接重复请求或外层回滚不会留下多余任务', t => {
+  const {store, db, project, open} = setup(t)
+  const peer = open().store
+  const request = {key:crypto.randomUUID(), inputHash:'a'.repeat(64), sourceHash:'b'.repeat(64)}
+  const create = (tasks:TaskStore, id:string, key=request.key) =>
+    tasks.create(project.id,'接着改','反馈','验收',commit,'main',id,{...request,key})
+  assert.equal(peer.request(request.key),undefined)
+  const first = create(store,crypto.randomUUID())
+  const receipt = {taskId:first.id,inputHash:request.inputHash,sourceHash:request.sourceHash}
+  assert.deepEqual(peer.request(request.key),receipt)
+  const duplicate = crypto.randomUUID()
+  assert.throws(() => create(peer,duplicate),{statusCode:409})
+  assert.equal(store.get(duplicate),undefined)
+  const target = (id:string) => db.prepare('SELECT branch FROM task_targets WHERE taskId=?').get(id)?.branch
+  assert.equal(target(duplicate),undefined)
+  assert.equal(target(first.id),'main')
+  const key = crypto.randomUUID()
+  db.exec('BEGIN IMMEDIATE')
+  const rolledBack = create(store,crypto.randomUUID(),key)
+  assert.equal(store.request(key)?.taskId,rolledBack.id)
+  assert.equal(peer.request(key),undefined)
+  db.exec('ROLLBACK')
+  assert.equal(store.request(key),undefined)
+  assert.equal(target(rolledBack.id),undefined)
+  assert.deepEqual(open().store.request(request.key),receipt)
+  assert.deepEqual(store.list(project.id),[first])
+})
+
 test('审批和工作区登记具有排他性，部分失败可重试', t => {
   const { project, store, plans, open } = setup(t)
   const peer = open().store

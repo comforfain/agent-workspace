@@ -12,7 +12,7 @@
   min-width: 0;
   max-width: 100%;
   padding: 6px 9px;
-  border: 1px solid #cdd9cb;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: white;
   color: var(--ink);
@@ -26,7 +26,7 @@
   background: white;
   overflow: hidden;
 }
-.outcome-input { display: grid; align-content: start; gap: 5px; padding: 12px 14px; background: #f3f6f0; }
+.outcome-input { display: grid; align-content: start; gap: 5px; padding: 12px 14px; background: var(--paper); }
 .outcome-input > strong, .outcome-values dt { font-size: 12px; font-weight: 600; }
 .outcome code { display: block; font: 13px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
 .outcome-values { margin: 0; border-left: 1px solid var(--line); }
@@ -35,12 +35,12 @@
 .outcome-values dd { display: grid; margin: 0; gap: 4px; }
 .outcome-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-variant-numeric: tabular-nums; }
 .outcome-counts > span { white-space: nowrap; }
-.outcome-counts b { color: var(--green); }
-.outcome-pass { color: #20613e; }
+.outcome-counts b { color: var(--action); }
+.outcome-pass { color: var(--action); }
 .outcome-fail { color: #944321; }
 .outcome-tip, .outcome-note { color: var(--muted); font-size: 12px; }
 .outcome-note { margin: 7px 0 0; }
-.outcome-long summary { color: var(--green); cursor: pointer; }
+.outcome-long summary { color: var(--action); cursor: pointer; }
 .outcome-long code { margin-top: 6px; }
 @container (max-width: 570px) {
   .outcome-body { grid-template-columns: minmax(0, 1fr); }

@@ -9,14 +9,14 @@
 }
 .queue-empty > span {
   width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px;
-  background: var(--soft); color: var(--green); margin-bottom: 5px;
+  background: var(--soft); color: var(--action); margin-bottom: 5px;
 }
 .queue-empty p { max-width: 24em; color: var(--muted); font-size: 13px; }
 .queue-overview, .queue-items > li, .queue-details summary, .queue-brief > span, .queue-tools, .queue-tools button {
   display: flex; align-items: center;
 }
 .queue-overview { padding: 13px 22px; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px; }
-.queue-overview strong { color: var(--green); }
+.queue-overview strong { color: var(--action); }
 .queue-overview span, .queue-brief > span { color: var(--muted); font-size: 12px; }
 .queue-items {
   flex: 1 1 auto; overflow: auto; min-height: 100px; overscroll-behavior: contain; scrollbar-width: thin;
@@ -28,22 +28,23 @@
 }
 .queue-items > li + li { margin-top: 7px; }
 .queue-items > li[data-state="active"], .queue-items > li[data-state="starting"] {
-  background: #f5faf7; border-color: #a5c9b8;
+  background: var(--surface); border-color: var(--action-line);
 }
 .queue-details { flex: 1; min-width: 0; }
 .queue-details summary { cursor: pointer; gap: 10px; list-style: none; padding: 10px; border-radius: 8px; }
-.queue-details summary:hover { background: #edf5f0; }
+.queue-details summary:hover { background: var(--soft); }
 .queue-details summary::-webkit-details-marker { display: none; }
 .queue-number {
   flex: none; font-weight: 600; font-size: 13px; display: grid; place-items: center;
-  color: var(--green); background: #eaf3ee; border-radius: 9px; min-width: 30px; height: 30px;
+  color: var(--action); background: var(--soft); border-radius: 9px; min-width: 30px; height: 30px;
 }
 .queue-brief { flex: 1; min-width: 0; }
-.queue-brief strong, .queue-brief > span > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-brief strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-brief > span > span { min-width: 0; white-space: normal; }
 .queue-brief > span { margin-top: 2px; gap: 4px; white-space: nowrap; }
 .queue-status { color: var(--muted); font-size: 12px; }
 .queue-items :is([data-state="active"], [data-state="complete"], [data-state="starting"]) .queue-status {
-  color: var(--green); font-weight: 600;
+  color: var(--action); font-weight: 600;
 }
 .queue-items :is([data-state="attention"], [data-state="uncertain"]) .queue-status { color: #944714; }
 .queue-details summary .glyph { width: 15px; height: 15px; color: var(--muted); }
@@ -55,7 +56,7 @@
 .queue-scope dd { margin: 0; min-width: 0; }
 .queue-tools { margin-top: 15px; gap: 2px; flex: none; }
 .queue-tools button { justify-content: center; gap: 3px; font-size: 13px; }
-.queue-tools button:not(.plain-icon) { color: var(--green); border-radius: 8px; padding: 6px 8px; }
+.queue-tools button:not(.plain-icon) { color: var(--action); border-radius: 8px; padding: 6px 8px; }
 .queue-tools button:not(.plain-icon):hover:enabled { background: var(--soft); }
 .queue-footer { background: var(--paper); padding: 14px 22px 17px; border-top: 1px solid var(--line); }
 .queue-hint { color: var(--muted); font-size: 12px; line-height: 1.65; }

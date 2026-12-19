@@ -1,11 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentSelection } from '../shared/agents';
-import type { LayoutReport } from '../shared/layout';
-import type { PreviewSource } from '../shared/preview';
+import type { AutomaticCheck } from '../shared/automatic';
+import type { LayoutIssue, LayoutReport, LayoutScreens } from '../shared/layout';
+import type { PreviewItem, PreviewSource } from '../shared/preview';
+import type { Recommendation } from '../shared/visual';
 import type { WebIteration, WebVersions } from '../shared/web-versions';
 import { AgentPicker, ModelHint, modelLabel, useAssignment } from './agents';
 import { api } from './api';
+import { taskReader, type TaskResource } from './task-resource';
+import { iterationComparison, useComparison } from './preview-comparison';
 import { History, RequestSummary } from './iteration-history';
+import { action, observations } from './interaction-results';
 import { ExportControl } from './export-control';
 import { IterationEditor, useIterationDraft } from './iteration-editor';
 import { draftKey, receivedIteration, splitRequest } from './iteration-draft';
@@ -70,6 +75,22 @@ function proposalReason(report?: LayoutReport) {
   return report.reasons[0] ?? report.summary;
 }
 
+const layoutIssue: Record<LayoutIssue['kind'], string> = {
+  clipped: '内容跨过首屏底边', overflow: '内容超出屏幕宽度', orphan: '标题末行只剩一个字',
+  small: '文字偏小', contrast: '文字与背景对比偏低',
+};
+
+// 没观察到变化不等于操作失败。只提示具体需要手动确认的步骤，详细结果仍在原处。
+function adoptedReview(check?: AutomaticCheck, screen?: LayoutScreens, layoutRisk?: string, layoutError?: string) {
+  const trial = check?.trials.find(item => item.outcome === 'unchanged' || item.outcome === 'input-only' || item.outcome === 'skipped');
+  const interaction = trial ? (trial.outcome === 'skipped' ? '本机跳过了「' + action(trial) + '」。'
+    : '本机试用时，' + action(trial) + '后' + observations[trial.outcome] + '。') : '';
+  const issue = screen?.desktop?.issues.find(item => item.count > 0 && Object.hasOwn(layoutIssue, item.kind));
+  const layout = issue ? '电脑首屏有 ' + issue.count + ' 处' + layoutIssue[issue.kind] + '。' : layoutRisk;
+  if (layoutError) return interaction + '首屏复查未完成。可展开「首屏排版检查」重试。';
+  if (interaction || layout) return interaction + (layout ?? '') + '点「试用网页」，确认实际效果。';
+}
+
 function AdoptionChoices({versions, choices, preferred, locked, saving, adopt, children}: {
   versions: WebVersions; choices: string[]; preferred?: string | null; locked: boolean; saving: boolean;
   adopt: (id: string) => void; children?: ReactNode;
@@ -90,39 +111,56 @@ function AdoptionChoices({versions, choices, preferred, locked, saving, adopt, c
   </div>;
 }
 
-function VersionComparison({path, iteration, adopted, preferAfter, renderPair}: {
-  path: string; iteration: WebIteration; adopted?: string; preferAfter?: boolean; renderPair: Pair;
+function VersionComparison({path, iteration, adopted, preferAfter, renderPair, originalPages}: {
+  path: string; iteration: WebIteration; adopted?: string; preferAfter?: boolean; renderPair: Pair; originalPages: PreviewItem[];
 }) {
-  const [items, setItems] = useState<PreviewSource[]>();
-  const [error, setError] = useState('');
-  const [revision, reload] = useState(0);
-  function refresh() {
-    setItems(undefined);
-    setError('');
-    reload(current => current + 1);
-  }
-  useEffect(() => {
-    const controller = new AbortController();
-    void api<{items: PreviewSource[]}>(path + '/compare/' + encodeURIComponent(iteration.id), undefined, controller.signal)
-      .then(({items}) => {
-        if (items.length !== 2 || items[1].executionId !== iteration.id || items.some(item => !item.componentId)
-          || items[0].componentId === items[1].componentId) throw new Error('优化前后的页面无法核对。');
-        if (!controller.signal.aborted) setItems(items);
-      }).catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
-    return () => controller.abort();
-  }, [path, iteration.id, revision]);
-  if (error) return <p role="alert" className="warning">{error} <button className="secondary" onClick={refresh}>重新读取对比</button></p>;
-  if (!items) return <p role="status" className="quiet iteration-loading">正在读取优化前后的页面…</p>;
-  const selected = adopted === iteration.id ? items[1].slot : adopted === iteration.baseId ? items[0].slot : undefined;
+  const {id, baseId, number} = iteration;
+  const request = useMemo(() => iterationComparison(path, id, baseId, number, originalPages), [path, id, baseId, number, originalPages]);
+  const {items, error, refreshing, refresh} = useComparison(request);
+  const selected = adopted === id ? items?.[1].slot : adopted === baseId ? items?.[0].slot : undefined;
   // 窄屏先展示建议试用的一版，只有用户保存过的选择才标记为已采纳。
-  const preferred = preferAfter === undefined ? undefined : items[preferAfter ? 1 : 0].slot;
-  return renderPair(items, refresh, selected, preferred);
+  const preferred = preferAfter === undefined ? undefined : items?.[preferAfter ? 1 : 0].slot;
+  return <>
+    {error ? <p role="alert" className="warning">{error} {items && '下方保留上次读取的页面。'}
+      <button type="button" className="secondary" onClick={refresh}>重新读取对比</button></p>
+      : (!items || refreshing) && <p role="status" className="quiet iteration-loading">正在读取优化前后的页面…</p>}
+    {items && renderPair(items, refresh, selected, preferred)}
+  </>;
 }
 
-export function VersionWorkspace({taskId, title, competitionId, version, initial, recommended, disabled, onBusy, originalFrame,
+export function confirmedWebChoice({revision, adopted, proposed, iterations}: WebVersions) {
+  return Number.isSafeInteger(revision) && revision > 0 && !proposed && !!adopted && (originals.includes(adopted) ||
+    iterations.some(item => item.id === adopted && !!item.finishedAt && item.check?.slot === '优化 ' + item.number && usable(item)));
+}
+
+// 版本轮询和写入断线后的核对都只读一次。外层取消会结束读取，单次超时不会中断后续轮询。
+export async function readWebVersions(path: string, signal: AbortSignal, previous?: Pick<WebVersions, 'revision' | 'adopted'>) {
+  signal.throwIfAborted();
+  let result: TaskResource<Reply> | undefined;
+  const reader = taskReader<Reply>(path, value => { result = value; });
+  signal.addEventListener('abort', reader.stop, {once: true});
+  try {
+    await reader.start();
+    signal.throwIfAborted();
+    if (result?.error) throw new Error(result.error);
+    const versions = result?.data?.versions;
+    // 采纳会递增版本号，同一版本号下不能悄悄切换导出和继续优化的目标。
+    if (!versions || !Number.isSafeInteger(versions.revision) || versions.revision < (previous?.revision ?? 0) ||
+      (versions.revision === previous?.revision && versions.adopted !== previous.adopted) || !Array.isArray(versions.iterations) ||
+      (versions.adopted !== undefined && !confirmedWebChoice(versions))) throw new Error('无法核对当前网页版本。');
+    return versions;
+  } finally {
+    signal.removeEventListener('abort', reader.stop);
+    reader.stop();
+  }
+}
+
+export function VersionWorkspace({taskId, title, competitionId, version, initial, recommended, disabled, onBusy, originalPages, originalChecks, originalLayouts, originalFrame, onWebSelection,
   renderAdvice, renderOriginals, renderPair}: {
-  taskId: string; title?: string; competitionId: string; version: string; initial: WebVersions;
+  taskId: string; title?: string; competitionId: string; version: string; initial: WebVersions; originalPages: PreviewItem[];
+  originalChecks?: AutomaticCheck[]; originalLayouts?: Recommendation['layouts'];
   recommended?: string | null;
+  onWebSelection?: (taskId?: string) => void;
   originalFrame?: (slot: string) => ComponentView | undefined;
   disabled: boolean; onBusy: (value: boolean) => void; renderAdvice: (locked: boolean, embedded?: boolean) => ReactNode;
   renderOriginals: (locked: boolean, adopted?: string) => ReactNode; renderPair: Pair;
@@ -139,9 +177,18 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
   const preview = useRef<HTMLDivElement>(null);
   const conclusion = useRef<HTMLElement>(null);
   const choices = useRef<HTMLElement>(null);
-  const refreshStatus = useRef<() => void>(undefined);
+  const refreshStatus = useRef<() => Promise<boolean>>(undefined);
+  const [retrying, setRetrying] = useState(false);
   const reconcile = useRef<(value: WebVersions) => void>(undefined);
   const {adopted, proposed, iterations} = versions;
+  // 只采用当前版本面板已读回的选择。切换预览、读取失败或面板卸载时恢复原提醒。
+  const versionProblem = syncError || (adopted && !confirmedWebChoice(versions) ? '无法核对当前采纳的版本。' : '');
+  const confirmed = !versionProblem && !error && pending !== 'adopt' && !!adopted;
+  useLayoutEffect(() => {
+    if (!onWebSelection || !confirmed) return;
+    onWebSelection(taskId);
+    return () => onWebSelection(undefined);
+  }, [taskId, competitionId, version, confirmed, onWebSelection]);
   const draft = useIterationDraft(draftKey(taskId, competitionId, version, adopted ?? ''));
   const latest = iterations.at(-1);
   const running = iterations.find(inProgress);
@@ -149,11 +196,11 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
   const selected = iterations.find(item => item.id === (view ?? recent) && usable(item));
   const comparison = selected && selected.baseId === adopted && selected.id !== adopted ? selected : undefined;
   // 采纳记录或预览对象变化后，不再沿用旧的建议和确认信息。
-  const inspected = inspection && inspection.revision === versions.revision && inspection.baseId === adopted &&
-    inspection.iterationId === comparison?.id ? inspection.report : undefined;
+  const adoptedInspection = inspection && inspection.revision === versions.revision && inspection.baseId === adopted ? inspection : undefined;
+  const inspected = adoptedInspection && adoptedInspection.iterationId === comparison?.id ? adoptedInspection.report : undefined;
   const report = inspected ?? comparison?.layout;
   const holding = !!pending || !!running;
-  const locked = holding || disabled || !!syncError;
+  const locked = holding || disabled || !!versionProblem;
   useEffect(() => {
     if (locked || adopted !== picking) setPicking(undefined);
   }, [locked, adopted, picking]);
@@ -176,21 +223,23 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
     if (pending) return;
     const controller = new AbortController();
     let timer: number | undefined;
-    let reading = false;
-    async function refresh() {
-      if (reading || mutation.current || controller.signal.aborted) return;
-      reading = true;
+    let reading: Promise<boolean> | undefined;
+    function refresh() {
+      if (reading) return reading;
+      if (mutation.current || controller.signal.aborted) return Promise.resolve(false);
       window.clearTimeout(timer);
-      try {
-        const result = await api<Reply>(path, undefined, controller.signal);
-        if (controller.signal.aborted || mutation.current) return;
-        sync(result.versions);
-      } catch (reason) {
-        if (!controller.signal.aborted) setSyncError(errorMessage(reason));
-      } finally {
-        reading = false;
+      reading = readWebVersions(path, controller.signal, versions).then(value => {
+        if (controller.signal.aborted || mutation.current) return false;
+        sync(value);
+        return true;
+      }).catch(reason => {
+        if (!controller.signal.aborted && !mutation.current) setSyncError(errorMessage(reason));
+        return false;
+      }).finally(() => {
+        reading = undefined;
         if (!controller.signal.aborted && running) timer = window.setTimeout(refresh, 1600);
-      }
+      });
+      return reading;
     }
     refreshStatus.current = refresh;
     if (running) timer = window.setTimeout(refresh, 1200);
@@ -201,7 +250,7 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
       window.clearTimeout(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [pending, running?.id, path]);
+  }, [pending, running?.id, path, versions.revision, adopted]);
 
   async function send(change: Change) {
     if (mutation.current || (change.action !== 'cancel' && locked)) return;
@@ -255,8 +304,8 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
       setError(errorMessage(reason));
       // 写请求断线时可能已经受理。仅重新获取服务端记录，绝不自动补发。
       try {
-        const result = await api<Reply>(path, undefined, controller.signal);
-        if (!controller.signal.aborted) sync(result.versions);
+        const value = await readWebVersions(path, controller.signal, versions);
+        if (!controller.signal.aborted) sync(value);
       } catch (reason) { if (!controller.signal.aborted) setSyncError(errorMessage(reason)); }
     } finally {
       mutation.current = null;
@@ -278,8 +327,11 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
   </button>;
   const status = <>
     {error && <p className="warning" role="alert">{error}</p>}
-    {syncError && <p className="warning" role="alert">无法更新版本状态。{syncError}
-      <button type="button" disabled={!!pending} onClick={() => refreshStatus.current?.()}>重新读取状态</button>
+    {versionProblem && <p className="warning" role="alert">无法更新版本状态。{versionProblem} 重新读取不会再次提交修改。
+      <button type="button" disabled={!!pending || retrying} onClick={async () => {
+        setRetrying(true);
+        try { await refreshStatus.current?.(); } finally { setRetrying(false); }
+      }}>{retrying ? '正在核对…' : '重新读取状态'}</button>
     </p>}
   </>;
   // 自动优化的起点只是推荐。用户选定之前既不显示“已采纳”，也不开放下一次优化。
@@ -302,10 +354,11 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
         </div>
         <p className="proposal-summary">{improved} 基于{base}。{!changed && 'AI 在原始三版中推荐了' + base + '。'}
           {layout?.after && '本机排版复查显示，'}{proposalReason(layout)}</p>
+        <p className="preview-note">还没选定网页。选定后只保存在这条任务里，原项目不会改变。</p>
         {latest.layoutError && <p className="warning" role="alert">{latest.layoutError}</p>}
       </section>
       <section className="version-compare" aria-label="优化版本对比">
-        <VersionComparison key={latest.id} path={path} iteration={latest} renderPair={renderPair}
+        <VersionComparison key={latest.id} path={path} iteration={latest} renderPair={renderPair} originalPages={originalPages}
           preferAfter={changed ? undefined : better}/>
       </section>
       <section className="choice-panel" aria-label="选定网页版本" ref={choices} tabIndex={-1}>
@@ -336,6 +389,7 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
   }
   if (!adopted) return <>
     <section className="versions-pick" aria-label="网页评审" ref={conclusion} tabIndex={-1}>
+      <p className="preview-note">先试试各版网页，选出用起来最顺手的一版。选择只保存在这条任务里，不改原项目。</p>
       {renderAdvice(locked)}
       {proposed && latest && !usable(latest) && <p role="status" className="warning">
         {labels[latest.status]}。{latest.error} {!running && '你可以直接选择原始方案。'}
@@ -355,6 +409,15 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
 
   const name = label(versions, adopted);
   const pickedIteration = iterations.find(item => item.id === adopted && usable(item));
+  // 手动检查以采纳版为起点。历史优化报告的起点是上一版，只能把优化后数据归给当前采纳版。
+  const original = adopted === 'A' || adopted === 'B' || adopted === 'C' ? adopted : undefined;
+  const check = original ? originalChecks?.find(item => item.slot === original) : pickedIteration?.check;
+  const savedLayout = !adoptedInspection && !pickedIteration?.layoutError ? pickedIteration?.layout : undefined;
+  const screen = adoptedInspection?.report.before ?? (original ? originalLayouts?.[original] : savedLayout?.after);
+  const risk = savedLayout?.after && savedLayout.verdict === 'keep' ? savedLayout.reasons[0] : undefined;
+  const advisory = confirmed && !locked && (original && originalFrame?.(original)?.error
+    ? '采纳版暂时无法试用。点「试用网页」，再点刷新图标重新读取。'
+    : adoptedReview(check, screen, risk, adoptedInspection ? undefined : pickedIteration?.layoutError));
   const reuse = (request: string) => draft.append(splitRequest(request).text);
   const verdict = comparison ? report?.verdict : selected?.layout?.verdict;
   function showPreview(id?: string) {
@@ -370,10 +433,11 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
   return <>
     <section className="decision-brief version-current editing-version" aria-label="已采纳的网页版本" ref={conclusion} tabIndex={-1}>
       <div className="decision-row">
-        <h3><Glyph name="check"/>已采纳{name}</h3>
+        <h3>{versionProblem ? '采纳版本待核对' : <><Glyph name="check"/>已采纳{name}</>}</h3>
         <span>仅本任务，原项目未改动</span>
         {!running && <button type="button" className="iteration-jump" onClick={() => showPreview(adopted)}>试用网页<Glyph name="down"/></button>}
       </div>
+      {advisory && <p className="adopted-review" role="status">{advisory}</p>}
       {running ? <div className="iteration-live" role="status">
         <div className="version-actions">
           <strong>{labels[running.status]} · 优化 {running.number}</strong>
@@ -387,8 +451,8 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
           优化 {latest.number} {latest.status === 'succeeded' ? '检查未确认' : labels[latest.status]}。{latest.error} 当前仍使用{name}。
           {latest.request.trim() && <button type="button" disabled={locked} onClick={() => reuse(latest.request)}>取回修改要求</button>}
         </p>}
-        <ExportControl path={path} competitionId={competitionId} version={version} revision={versions.revision}
-          baseId={adopted} name={name} title={title ?? '网页'} disabled={locked}/>
+        {!versionProblem && <ExportControl path={path} competitionId={competitionId} version={version} revision={versions.revision}
+          baseId={adopted} name={name} title={title ?? '网页'} disabled={locked} onRecheck={() => refreshStatus.current?.()}/>}
         <details className="edit-disclosure" key={adopted}>
           <summary><Glyph name="new"/>继续修改{(draft.text.trim() || draft.target) && <span>有草稿</span>}<Glyph name="down"/></summary>
           <IterationEditor name={name} draft={draft} locked={locked} starting={pending === 'improve'}
@@ -402,7 +466,7 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
             requestAnimationFrame(draft.focus);
           }}>
           {props => pickedIteration
-            ? <VersionComparison path={path} iteration={pickedIteration} renderPair={items =>
+            ? <VersionComparison path={path} iteration={pickedIteration} originalPages={originalPages} renderPair={items =>
                 <PickIteration {...props} items={items} id={adopted}/>}/>
             : originals.includes(adopted)
               ? <PickPage {...props} frame={originalFrame?.(adopted)}/>
@@ -447,13 +511,13 @@ export function VersionWorkspace({taskId, title, competitionId, version, initial
         {backToEditor}
         <details className="version-plan">
           <summary>查看这次的修改要求</summary>
-          {selected.id !== adopted && <p>当前修改基于{name}。想接着改优化 {selected.number}，请先采纳这一版。</p>}
           <RequestSummary request={selected.request}/>
         </details>
       </div>
-      {!comparison && selected.layout && <LayoutResult report={selected.layout}/>}
-      {!comparison && selected.layoutError && <p className="warning" role="alert">{selected.layoutError}</p>}
-      <VersionComparison path={path} iteration={selected} adopted={adopted} renderPair={renderPair}/>
+      {selected.id !== adopted && <p>当前修改基于{name}。要导出优化 {selected.number} 或继续修改它，请先采纳这一版。</p>}
+      {!comparison && selected.layout && !(selected.id === adopted && adoptedInspection) && <LayoutResult report={selected.layout}/>}
+      {!comparison && selected.id !== adopted && selected.layoutError && <p className="warning" role="alert">{selected.layoutError}</p>}
+      <VersionComparison path={path} iteration={selected} adopted={adopted} renderPair={renderPair} originalPages={originalPages}/>
     </section>}
     <details className="version-advice">
       <summary>查看原始三版的综合推荐</summary>

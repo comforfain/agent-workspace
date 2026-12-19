@@ -1,83 +1,44 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import { automaticAssignments } from '../shared/automatic-plan';
-import { pairActive, pairModelRetry, pairStages, type PairReview, type PairRound, type PairRun } from '../shared/pair';
-import type { AgentInfo, AgentSelection } from '../shared/agents';
-import { isModelDenied, modelDeniedMessage } from '../shared/model-access';
-import { AgentContext, AgentPicker, selectableAgent, useAssignment } from './agents';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { AppliedRepair, FollowUpSource } from '../shared/follow-up';
+import { ChangeLine } from './result-brief';
+import { reportedFailure } from './change-note';
+import { canResumeReview, canResumeWriter, pairActive, pairModelRetry, pairSaveConflict, pairSaveIssue, pairStages, soloWritten, type PairReview, type PairRound, type PairRun } from '../shared/pair';
+import { ResumeReview } from './resume-review';
+import { ResumeWriter } from './resume-writer';
+import type { ChatModelPreferences } from './chat-model-preferences';
+import { executionIssue, pairIssue } from './execution-issue';
+import { PairStart, SoloStart } from './manual-approval';
+import { Glyph } from './workspace-art';
 import { api } from './api';
-import { parsePatch } from './comparison';
+import { parsePatch } from './file-changes';
 import { fileStatus } from './review';
 import type { PreviewSource } from '../shared/preview';
 import { staticPage, type StaticPage } from './preview-document';
 import { PreviewFrame } from './preview-frame';
 import { TrialButton } from './trial-dialog';
-import { ResultActions } from './result-actions';
+import { ResultActions, type TrialLinks } from './result-actions';
+import { ArchiveLink } from './result-files';
 import type { TestInventory } from '../shared/test-inventory';
 import { TestCoverage } from './test-coverage';
+import { Elapsed, ProgressGuide, ProgressSync, StopPending } from './task-progress';
+import { PairActivity, SavedRounds, currentActivity } from './pair-activity';
 import './pair.css';
 
 type PairProps = {
+  unavailable?: boolean;
+  syncedAt?: number;
+  chatModels?: ChatModelPreferences;
+  remaining?: number;
+  solo?: boolean;
   projectId: string;
   testInventory?: TestInventory;
   taskId: string; pair: PairRun | null; refresh: () => void; disabled: boolean;
   workspace: string; onBusy?: (busy: boolean) => void;
+  onStarted?: (receipt: {pair: PairRun}) => void;
   openTask: (id: string) => void;
-  continuation?: {choice: string; snapshotHash: string};
+  continuation?: FollowUpSource;
+  appliedRepair?: AppliedRepair;
 };
-
-const phases = [
-  ['writing', 'A 动手改'], ['reviewing', 'B 检查'], ['repairing', 'A 修问题'], ['rechecking', 'B 再检查'],
-] as const;
-
-function retryChoice(agent: AgentInfo | undefined, preferred: string): AgentSelection | undefined {
-  if (!agent) return;
-  const configured = agent.defaultModel;
-  if (configured?.model === preferred && configured.reasoningEffort === 'low' &&
-      !agent.unavailableModels?.includes(preferred)) return {agentId: agent.id};
-  const option = agent.models.find(item => item.model === preferred && item.efforts.includes('low'));
-  return option ? {agentId:agent.id, model:option.model, reasoningEffort:'low'} : {agentId:agent.id};
-}
-
-function PairStart({busy, disabled, start, continuation, retry}: {busy: boolean; disabled: boolean; start: (body: unknown) => void;
-  continuation?: PairProps['continuation']; retry?: PairRun}) {
-  const directory = useContext(AgentContext);
-  // 任务记录可能比全局模型目录先刷新。换模型时立即排除已被拒绝的型号。
-  const denied = retry && [retry.writer, ...(retry.rejectedAttempts ?? []).map(item => item.writer)];
-  const available = directory?.agents.map(agent => selectableAgent(agent, denied)) ?? [];
-  const defaults = directory && automaticAssignments(available, directory.defaultAgentId);
-  const writeAgent = available.find(item => item.id === defaults?.A.agentId);
-  const reviewAgent = available.find(item => item.id === directory?.defaultAgentId);
-  const writer = useAssignment(retry ? retryChoice(writeAgent, 'gpt-6.1-terra') : defaults?.A, 'write', denied);
-  const reviewer = useAssignment(retry ? retryChoice(reviewAgent, 'gpt-6.1-sol') :
-    defaults?.B.agentId === directory?.defaultAgentId ? defaults?.B : undefined, 'readOnly', denied);
-  const locked = busy || disabled;
-  return <div className="pair-setup">
-    {retry && <div className="pair-retry" role="status">
-      <strong>A 没能开始修改，B 还没开始检查</strong>
-      <p>{modelDeniedMessage(retry.writer.model!)}</p>
-      <p>原来的要求和失败记录都在。你可以调整下面的模型，点确认后才会重新开始。</p>
-    </div>}
-    <p>{continuation && retry ? '工作台会先核对之前的副本。内容没变，A 才会接着改方案 ' + continuation.choice + '，B 再检查。'
-      : continuation ? '确认开始后，工作台先把方案 ' + continuation.choice + ' 的改动复制到新副本。A 会接着改，原来那版还在。'
-      : 'A 在项目副本里改代码，B 帮你检查。'}工作台也会在这台电脑上试一试能测的功能。B 或工作台发现明确问题时，A 最多再改一次，然后一起复查。</p>
-    <div className="worktree-grid">
-      <AgentPicker slot="A" label="A · 修改代码" selection={writer} busy={locked}/>
-      <AgentPicker slot="B" label="B · 检查问题，不改文件" selection={reviewer} busy={locked}/>
-    </div>
-    <div className="pair-consent">
-      <div id="pair-consent">
-        <strong>最多调用 AI 4 次</strong> · 会用你账号里的额度
-        <p>AI 会看到你的要求、检查标准和补充说明。B 还会看到改过的代码。请别放入密码、密钥等私密信息。</p>
-        <p>原项目不会自动改动。AI 检查完后，建议你再试一下。</p>
-      </div>
-      <button type="button" className="primary" aria-describedby="pair-consent"
-        disabled={locked || !writer.allowed || !reviewer.allowed} onClick={() => start({
-          writer: writer.value, reviewer: reviewer.value, confirmWrite: true, confirmReview: true, confirmRepair: true,
-          seedHash: continuation?.snapshotHash, retryRunId: retry?.id,
-        })}>{busy ? '正在启动…' : retry ? '确认换模型并重新开始' : '确认并开始双人协作'}</button>
-    </div>
-  </div>;
-}
 
 function PairFolder({path}: {path: string}) {
   const [message, setMessage] = useState('');
@@ -129,10 +90,9 @@ function FileChanges({files}: Pick<PairRound, 'files'>) {
   </>;
 }
 
-function DownloadChanges({taskId, hash}: {taskId: string; hash: string}) {
+function DownloadChanges({taskId, hash, draft}: {taskId: string; hash: string; draft?: boolean}) {
   return <div className="pair-download">
-    <a className="secondary" download href={'/api/tasks/' + encodeURIComponent(taskId) + '/pair/archive/' + hash}>下载这版改动</a>
-    <span>ZIP 仅含修改或新增的文件和清单，删除项只列在清单里。</span>
+    <ArchiveLink key={hash} taskId={taskId} hash={hash} draft={draft}/>
   </div>;
 }
 
@@ -158,14 +118,47 @@ function modelName(binding: PairRun['writer']) {
 }
 
 function pairError(pair: PairRun) {
-  const unavailable = [pair.writer, pair.reviewer].find(binding =>
-    binding.model && isModelDenied(pair.error, binding.model));
-  if (!unavailable?.model) return pair.error;
-  return '当前登录的 ChatGPT 账号用不了 ' + unavailable.model + '。' +
-    (pair.rounds.length ? '已保留之前的修改，不会自动重做。' : '这次协作已停止。');
+  const issue = pair.stage === 'failed' && executionIssue(pair.error, pair.writer.model, pair.reviewer?.model);
+  if (issue) return issue;
+  const message = pairIssue(pair.error ?? '');
+  return pair.mode === 'solo' ? message.replace('协作尚未结束','修改尚未结束') : message;
 }
 
-function PairPreview({pair, hash, busy}: {pair: PairRun; hash: string; busy: boolean}) {
+function previewHint(page: StaticPage) {
+  if (page.projectTrial) return '「试试筛选」用 6 条示例。点「运行看看」并确认后，用模拟数据运行项目副本。';
+  if (page.trial?.jobsDemo) return '点「试试筛选」，用 6 条示例任务试试搜索和筛选。';
+  if (page.trial) return '点「试用网页」试试按钮和输入框。关闭后会清空试用内容。';
+  return '这里只能看布局和配色。要试按钮和输入框，请运行项目副本。';
+}
+
+export function PairPreviewContent({page, busy, loading, error, reviewable, toggle, history}: {
+  history?: TrialLinks['history'];
+  page?: StaticPage; busy: boolean; loading: boolean; error: string; reviewable: boolean; toggle: () => void;
+}) {
+  const contentId = useId();
+  return <section className="pair-preview" aria-label="修改结果预览">
+    <div className="pair-preview-tools">
+      <button type="button" className={page || reviewable ? 'secondary' : 'primary'} disabled={busy || loading}
+        aria-expanded={!!page} aria-controls={contentId} onClick={toggle}>
+        {loading ? '正在核对文件…' : page ? '收起预览' : error ? '重新预览' : '预览修改结果'}
+      </button>
+      {!error && <span>{history && '这里预览的是任务副本，原项目现在的样子可能不同。'}
+        {page ? previewHint(page) : !history && '先看看改完的页面，不改原项目，也不用 AI 额度。'}</span>}
+      {page?.trial && <TrialButton slot="A" page={page} disabled={busy}/>}
+      {page && reviewable && (!history || history === 'merged') &&
+        <a href="#result-review" className="preview-review-link">看检查结果</a>}
+    </div>
+    <div id={contentId} aria-busy={loading}>
+      {error && <p className="warning" role="alert">{error}</p>}
+      {page && <PreviewFrame page={page} slot="A"/>}
+      {page?.limited && !page.trial && <p className="quiet">这里只显示了部分内容，运行项目后可能会有不同。</p>}
+    </div>
+  </section>;
+}
+
+function PairPreview({pair, hash, busy, reviewable, history}: {
+  pair: PairRun; hash: string; busy: boolean; reviewable: boolean; history?: TrialLinks['history'];
+}) {
   const [page, setPage] = useState<StaticPage>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -174,84 +167,166 @@ function PairPreview({pair, hash, busy}: {pair: PairRun; hash: string; busy: boo
   async function open() {
     if (pending.current || busy) return;
     const controller = new AbortController();
+    const timeout = AbortSignal.timeout(30000);
     pending.current = controller;
     setError('');
     setLoading(true);
     try {
       const {item} = await api<{item: PreviewSource}>('/tasks/' + encodeURIComponent(pair.taskId) + '/pair/preview',
-        undefined, controller.signal);
+        undefined, AbortSignal.any([controller.signal, timeout]));
       if (controller.signal.aborted) return;
       if (item.candidateId !== pair.id || item.executionId !== pair.id || item.slot !== 'A' || item.snapshotHash !== hash) {
         throw Error('协作记录已更新，请重新打开任务。');
       }
       setPage(staticPage(item, true));
     } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '无法读取网页。');
+      if (!controller.signal.aborted) setError(timeout.aborted ? '等待预览超时，请重新预览。'
+        : reason instanceof Error ? reason.message : '无法读取网页。');
     } finally {
       pending.current = null;
       if (!controller.signal.aborted) setLoading(false);
     }
   }
-  return <section aria-label="修改结果预览">
-    <div className="pair-preview-tools">
-      <button type="button" className={page ? 'secondary' : 'primary'} disabled={busy || loading}
-        onClick={() => page ? setPage(undefined) : void open()}>{loading ? '正在核对文件…' : page ? '收起预览' : '预览修改结果'}</button>
-      <span>{page?.projectTrial ? '「试试筛选」用的是 6 条示例。点「运行看看」可以用模拟数据试用项目副本。'
-        : page ? '这里只能看页面布局。' : '先看看改完的页面，不用 AI 额度。'}</span>
-      {page?.trial && <TrialButton slot="A" page={page} disabled={busy}/>}
-    </div>
-    {error && <p className="warning" role="alert">{error}</p>}
-    {page && <PreviewFrame page={page} slot="A"/>}
-    {page?.limited && <p className="quiet">有些内容要运行项目后才能看到。</p>}
-  </section>;
+  return <PairPreviewContent page={page} busy={busy} loading={loading} error={error} reviewable={reviewable} history={history}
+    toggle={() => page ? setPage(undefined) : void open()}/>;
 }
 
-function PairProgress({pair, projectId, workspace, busy, cancel, openTask, onBusy, testInventory}: {
+function PairNextStep({pair, activity, folderSection}: {
+  pair: PairRun; activity: ReturnType<typeof currentActivity>; folderSection?: string;
+}) {
+  if (pair.reviewAttempts?.length && (pair.stage === 'reviewing' || pair.stage === 'rechecking')) {
+    return <>这次只让 B 检查已保存的改动。工作台核对文件后，由你决定要不要再改。</>;
+  }
+  if (pair.writerAttempts?.length && (pair.stage === 'reviewing' || pair.stage === 'rechecking')) {
+    if (activity?.step === 'verify') return <>核对文件后就会停下来，由你决定要不要再改。</>;
+    return <>B 检查完就会停下来。发现问题后，由你决定要不要再改。</>;
+  }
+  if (activity?.step === 'baseline') return <>确认副本和上次的记录一致后，A 会接着修改。</>;
+  if (activity?.step === 'local') {
+    if (pair.mode === 'solo') return <>本机检查结束后，你可以查看结果，再决定是否采用。</>;
+    if (pair.stage === 'repairing') return <>有新改动才会交给 B 复查。文件没变就保留首轮意见。</>;
+    return <>确认副本里有可检查的改动后，工作台会交给 B 检查。</>;
+  }
+  if (activity?.step === 'verify') return pair.stage === 'rechecking' ? <>核对完成后，工作台会把结果交给你，不再自动修改。</>
+    : <>文件一致且发现明确问题时，A 最多再改一次。其余情况会停下来，等你核对结果。</>;
+  switch (pair.stage) {
+    case 'writing': return pair.mode === 'solo' ? <>A 改完副本后，工作台会在本机检查。是否采用由你决定。</>
+      : <>A 改完副本后，工作台先在本机检查，有可检查的改动再交给 B。</>;
+    case 'reviewing': return <>B 回复后，工作台会核对文件。发现明确问题时，A 最多再改一次。</>;
+    case 'repairing': return <>这是最后一轮。工作台先检查修复版，有新改动再交给 B 复查。</>;
+    case 'rechecking': return <>检查结束后，两位助手会停下来，等你决定。</>;
+    case 'cancelling': return <>已经改过的文件会留在副本里。</>;
+    case 'written':
+    case 'passed':
+    case 'attention':
+      return <>还没有完整的检查结果，请先核对修改记录。</>;
+    default: return <>
+      {pair.rounds.length ? <>保留了 {pair.rounds.length} 轮修改记录。{pair.mode !== 'solo' && !pair.rounds.at(-1)?.review
+        ? '这版还没有保存检查意见。' : '检查没有全部完成。'}</>
+        : '还没有保存下来的修改记录。未完成的改动可能只在 A 的副本里。'}
+      暂时不能直接继续。{folderSection && '请展开「' + folderSection + '」，'}先核对 A 的副本。
+    </>;
+  }
+}
+
+function progressTitle(pair:PairRun, activity:ReturnType<typeof currentActivity>) {
+  const {stage} = pair;
+  if (pair.savePending) return '最后的结果还没保存';
+  if (activity?.step === 'baseline') return '正在核对上一版的问题';
+  if (activity?.step === 'local') return stage === 'repairing' ? '工作台正在检查修复版' : '工作台正在检查 A 的副本';
+  if (activity?.step === 'verify') return '正在核对 B 检查过的文件';
+  if (pair.reviewAttempts?.length && (stage === 'reviewing' || stage === 'rechecking')) return 'B 正在继续检查已保存的改动';
+  if (pair.writerAttempts?.length && stage === 'writing') return 'A 正在接着修改';
+  if (pair.writerAttempts?.length && stage === 'repairing') return 'A 正在接着修复';
+  if (pair.mode === 'solo' && stage === 'interrupted') return '单人修改中断';
+  return pairStages[stage];
+}
+
+export function PairProgress({pair, projectId, workspace, busy, stopping, syncedAt, cancel, openTask, onBusy, testInventory, remaining, continuation, resume}: {
+  resume?: ReactNode;
+  stopping: boolean;
+  syncedAt?: number;
+  continuation?: PairProps['continuation'];
+  remaining?: number;
   testInventory?: TestInventory;
   projectId: string;
   pair: PairRun; workspace: string; busy: boolean; cancel: () => void; openTask: PairProps['openTask']; onBusy: (busy: boolean) => void;
 }) {
   const {stage, rounds} = pair;
   const active = pairActive(stage);
-  const current = phases.findIndex(([key]) => key === stage);
-  const final = stage === 'passed' || stage === 'attention';
+  // 停止请求还在路上时，上一份记录可能仍是执行中。此时不预告自动修复，也不声称已停止。
+  const requestingStop = active && stopping && stage !== 'cancelling';
+  const running = active && !requestingStop && stage !== 'cancelling';
+  const resumed = !!pair.reviewAttempts?.length;
+  const continued = !!pair.writerAttempts?.length;
+  const solo = pair.mode === 'solo';
+  const historyLabel = solo ? '查看修改经过和项目副本' : '查看协作经过和项目副本';
+  const activity = currentActivity(pair);
+  const delivered = soloWritten(pair);
+  const final = solo ? delivered : stage === 'passed' || stage === 'attention';
   const latest = rounds.at(-1);
   const review = latest?.review;
-  const hint = stage === 'passed' ? 'B 看过代码，没发现明显问题。建议再试试功能。'
-    : stage === 'attention' && review?.verdict === 'pass' ? 'B 看过代码了。还有检查没通过或没测到，建议先看下面的结果。'
-    : stage === 'attention' ? (review?.verdict === 'changes' ? 'B 还发现了一些问题，建议先点「接着改」。' : 'B 还不能确定这版是否符合要求，请先试试。')
-    : stage === 'cancelling' ? '正在停止。已经改过的文件会留在副本里。'
-    : !active ? '已改过的文件还在副本里。下面是当时的记录。'
-    : stage === 'repairing' || stage === 'rechecking' ? '这是最后一轮。检查完就停下，等你决定。'
-    : '两位助手只在副本里工作。找到明确问题后，A 最多再改一次。';
+  const preview = !!(!active && !pair.savePending && pair.finishedAt && !canResumeWriter(pair) && latest?.files.some(file =>
+    file.status !== 'deleted' && /\.(?:html?|css)$/i.test(file.path)));
+  const concern = final && review && review.verdict !== 'pass' ? review : undefined;
+  const ready = final && (review || delivered) && latest;
+  const brief = ready && <>
+    <ChangeLine key={pair.id + ready.snapshotHash} changes={ready} revised={rounds.length > 1}/>
+    {solo && <p className="quiet">没有第二位助手复核。</p>}
+    {concern && <div className="pair-concern">
+      <strong>{concern.verdict === 'changes' ? 'B 发现 ' + concern.findings.length + ' 个问题' : 'B 还有疑问'}</strong>
+      <p>{concern.findings[0]?.problem || concern.summary}</p>
+    </div>}
+    {review && (!concern || concern.findings.length > 0) && <details className="task-extra">
+      <summary>{concern ? '查看 B 的完整意见和修复建议' : 'B 没发现明显问题 · 看看 B 怎么说'}</summary>
+      <ReviewNotes review={review}/>
+    </details>}
+  </>;
+  const renderPage = (links?:TrialLinks) => preview && latest &&
+    <PairPreview key={pair.id + latest.snapshotHash} pair={pair} hash={latest.snapshotHash} busy={busy}
+      history={links?.history} reviewable={final && (!!review || delivered)}/>;
+  const guide = active ? running ? 'working' : 'stopping'
+    : !final || stage === 'attention' ? 'attention' : 'next';
+  const elapsed = <Elapsed execution={pair} label={resumed ? '本次检查用时' : continued ? '本次用时' : undefined}/>;
   return <>
-    <section className="studio-progress" aria-label="双人协作进度">
-      <div className="live-heading">
-        <h3 role="status">{pairStages[stage]}</h3>
-        {active && <button type="button" className="secondary" disabled={busy || stage === 'cancelling'} onClick={cancel}>
-          {busy || stage === 'cancelling' ? '正在停止…' : '停止协作'}
+    <section className="studio-progress pair-progress" aria-label={solo ? '单人修改进度' : '双人协作进度'} data-stage={stage}>
+      {ready ? <div className="pair-finished">
+        <span>{solo ? '单人修改已完成' : '双人协作 · A 修改，B 复核'}</span>
+        {elapsed}
+      </div> : <div className="live-heading">
+        <h3 role="status">{requestingStop ? '正在请求停止' : progressTitle(pair,activity)}</h3>
+        {elapsed}
+        {active && <button type="button" className="secondary" disabled={busy || !running} onClick={cancel}>
+          {!running ? '正在停止…' : solo ? '停止本次任务' : '停止协作'}
         </button>}
-      </div>
-      {current >= 0 && <ol className="studio-phases" aria-label="协作步骤">{phases.map(([key, name], index) =>
-        <li key={key} data-done={index < current || undefined} aria-current={index === current ? 'step' : undefined}>{name}</li>)}</ol>}
-      {pair.error && <p className="warning" role="alert">{pairError(pair)}</p>}
-      {latest?.exitTimedOut && <p className="quiet">A 退出得有点慢，文件已经改好了。工作台核对后交给了 B。</p>}
-      <p className="live-hint">{hint}</p>
-      {final && review && <details className="task-extra" open={stage === 'attention'}>
-        <summary>看看 B 怎么说</summary><ReviewNotes review={review}/></details>}
-      {final && review && latest && <ResultActions taskId={pair.taskId} openTask={openTask} disabled={busy}
-        testInventory={testInventory}
-        projectId={projectId} reports={latest.localReport ? [latest.localReport] : []} review={review.verdict}
+      </div>}
+      {running && <ProgressSync syncedAt={syncedAt} activityAt={activity?.updatedAt}/>}
+      {active && (requestingStop ? <StopPending/> : <ProgressGuide state={guide}>
+        <PairNextStep pair={pair} activity={activity}/>
+      </ProgressGuide>)}
+      {running && <PairActivity pair={pair} activity={activity}/>}
+      {(pair.savePending || pair.error) && <p className="warning" role="alert">
+        {pair.savePending ? (pair.saveConflict ? pairSaveConflict : pairSaveIssue) : pairError(pair)}
+      </p>}
+      {latest?.exitTimedOut && stage !== 'repairing' &&
+        <p className="quiet">A 回复后退出得有点慢。工作台已核对这轮文件，没有因为超时重做。</p>}
+      {!active && !ready && (resume ?? <ProgressGuide state={guide}>
+        <PairNextStep pair={pair} activity={activity} folderSection={workspace ? historyLabel : undefined}/>
+      </ProgressGuide>)}
+      {running && <p className="live-return">原项目不会自动改动。保留这个标签页，结束后可从右上角的通知回来查看。</p>}
+      {ready && latest ? <ResultActions brief={brief} taskId={pair.taskId} openTask={openTask} disabled={busy} remaining={remaining}
+        source={continuation} baseline={pair.followUp} assistantIssue={!!reportedFailure(latest.summary)}
+        testInventory={testInventory} findings={review?.findings} deleted={latest.files.some(file => file.status === 'deleted')}
+        projectId={projectId} archiveHash={latest.archiveHash} reports={latest.localReport ? [latest.localReport] : []} review={review?.verdict}
         priorReports={rounds.length > 1 && rounds[0].localReport ? [rounds[0].localReport] : []}
         onBusy={onBusy} caution={stage === 'attention'} choices={[{slot: 'A', target: {
           taskId: pair.taskId, candidateId: pair.id, executionId: pair.id, snapshotHash: latest.snapshotHash, mode: 'pair',
-        }}]}/>}
-      {!active && pair.finishedAt && latest && latest.files.some(file => file.status !== 'deleted' && /\.(?:html?|css)$/i.test(file.path)) &&
-        <PairPreview key={pair.id + latest.snapshotHash} pair={pair} hash={latest.snapshotHash} busy={busy}/>}
-      <details className="task-extra"><summary>{active ? '查看使用的模型' : '查看模型和项目副本'}</summary>
-        <div className="pair-models"><span>A · {modelName(pair.writer)}</span><span>B · {modelName(pair.reviewer)}</span></div>
-        {final && latest?.archiveHash && <DownloadChanges taskId={pair.taskId} hash={latest.archiveHash}/>}
-        {!active && workspace && <PairFolder path={workspace}/>}
+        }}]}>{renderPage}</ResultActions> : renderPage()}
+      <details className="task-extra"><summary>{active ? '查看使用的模型' : ready ? (solo ? '查看修改经过' : '查看协作经过') : historyLabel}</summary>
+        {!active && <SavedRounds pair={pair}/>}
+        <div className="pair-models"><span>A · {modelName(pair.writer)}</span>{pair.reviewer && <span>B · {modelName(pair.reviewer)}</span>}</div>
+        {!ready && final && latest?.archiveHash && <DownloadChanges taskId={pair.taskId} hash={latest.archiveHash}/>}
+        {!active && !ready && workspace && <PairFolder path={workspace}/>}
       </details>
     </section>
     {rounds.slice().reverse().map((round, index) =>
@@ -259,44 +334,123 @@ function PairProgress({pair, projectId, workspace, busy, cancel, openTask, onBus
   </>;
 }
 
-export function PairPanel({taskId, projectId, pair, refresh, disabled, workspace, onBusy, openTask, continuation, testInventory}: PairProps) {
-  const [busy, setBusy] = useState(false);
+type PairAction = 'start' | 'cancel' | 'resume-review' | 'resume-writer';
+
+function RetryResultSave({refresh, disabled, conflict}: Pick<PairProps,'refresh'|'disabled'> & {conflict:boolean}) {
+  const [status, setStatus] = useState<'saving' | 'pending'>();
+  async function retry() {
+    if (disabled || status === 'saving') return;
+    setStatus('saving');
+    // 读取当前任务时服务端会核对同一轮的记录并补存。成功后父组件改为显示最终结果。
+    try { await refresh(); }
+    finally { setStatus('pending'); }
+  }
+  return <div className="task-actions">
+    <button className="secondary" type="button" onClick={retry} disabled={disabled || status === 'saving'}>
+      {conflict ? (status === 'saving' ? '正在核对…' : '恢复后重新核对')
+        : (status === 'saving' ? '正在保存…' : '重试保存结果')}
+    </button>
+    {status === 'pending' && !disabled
+      ? <span role="status">{conflict ? '仍无法核对原记录，未覆盖已有文件。' : '还没能保存，请检查空间和文件夹的写入权限。'}</span>
+      : <span>{conflict ? '核对通过后会保存这次结果，不用 AI 额度。' : '只补存这次结果，不用 AI 额度。'}</span>}
+  </div>;
+}
+
+export function PairPanel({taskId, projectId, pair, refresh, disabled, unavailable, syncedAt, workspace, onBusy, onStarted, openTask,
+  continuation, appliedRepair, testInventory, solo, remaining, chatModels}: PairProps) {
+  const [pending, setPending] = useState<PairAction | 'result'>();
+  const [draftRevision, setDraftRevision] = useState(0);
+  const busy = !!pending;
   const [error, setError] = useState<{message: string; stage?: PairRun['stage']; runId?: string}>();
   const locked = useRef(false);
-  const retry = pair && pairModelRetry(pair) ? pair : undefined;
-  async function request(action: 'start' | 'cancel', body: unknown) {
-    if (locked.current || disabled) return;
+  // 不使用其他任务的进度、失败记录或重试参数。
+  if (pair && pair.taskId !== taskId) {
+    return <p className="warning" role="alert">这条执行记录和当前任务对不上，请重新打开任务。</p>;
+  }
+  // 刷新失败时还保留着上次的记录，不能继续计时，也不能把操作锁误报为停止请求。
+  if (pair && unavailable && pairActive(pair.stage)) {
+    const label = pair.mode === 'solo' ? '单人修改进度' : '协作进度';
+    return <section className="studio-progress pair-progress" aria-label={label}>
+      <h3 role="status">暂时无法更新{label}</h3>
+      <p className="live-hint">重新读取成功后会自动更新，暂时无法确认助手的状态。</p>
+    </section>;
+  }
+  // 连接中断时，旧的失败记录可能已经被别的标签页续跑。不要让用户据此重新发起请求。
+  if (pair && unavailable && (pair.savePending || ['failed','interrupted','cancelled'].includes(pair.stage))) {
+    return <section className="studio-progress pair-progress" aria-label="任务恢复">
+      <h3 role="status">暂时无法核对这次任务的进度</h3>
+      <p className="live-hint">{pair.savePending ? '上次读取时，结果还没保存。请保持工作台运行，重新读取后再核对。'
+        : '请先重新读取任务，确认有没有新进展，避免重复调用 AI。'}</p>
+    </section>;
+  }
+  const retry = pair && !pair.savePending && pairModelRetry(pair) ? pair : undefined;
+  async function request(action: PairAction, body: unknown) {
+    if (locked.current || disabled || unavailable || pair?.savePending) return;
     locked.current = true;
-    setBusy(true);
+    setPending(action);
     onBusy?.(true);
     setError(undefined);
     try {
-      await api('/tasks/' + encodeURIComponent(taskId) + '/pair' + (action === 'cancel' ? '/cancel' : ''), body);
+      const path = '/tasks/' + encodeURIComponent(taskId) + '/pair';
+      const receipt = await api<{pair: PairRun}>(action === 'start' ? path : path + '/' + action, body);
+      if (action !== 'cancel') onStarted?.(receipt);
     } catch (reason) {
-      setError({message: reason instanceof Error ? reason.message : '无法更新协作任务。', stage: pair?.stage, runId: pair?.id});
+      // 核对失败或回执丢失时，不能拿同一份过期草稿再次确认。
+      if (action === 'resume-writer') setDraftRevision(value => value + 1);
+      setError({message: reason instanceof Error ? reason.message : '无法更新任务进度。', stage: pair?.stage, runId: pair?.id});
     } finally {
       // 回执丢失时先核对后端状态，避免误以为没有启动。
       try { await refresh(); }
       finally {
         locked.current = false;
-        setBusy(false);
+        setPending(undefined);
         onBusy?.(false);
       }
     }
   }
-  return <section className="pair-panel" aria-label="双人协作">
+  const single = pair ? pair.mode === 'solo' : solo && !continuation;
+  const presets = pair || continuation || appliedRepair ? undefined : chatModels;
+  const message = error && error.stage === pair?.stage && error.runId === pair?.id &&
+    <p className="warning" role="alert">{error.message}</p>;
+  const resume = pair?.savePending ? <RetryResultSave key={pair.id + (pair.saveConflict ? '-conflict' : '')}
+    conflict={!!pair.saveConflict} refresh={refresh} disabled={disabled || busy || !!unavailable}/>
+    : !pair || unavailable ? undefined : canResumeReview(pair)
+    ? <ResumeReview key={pair.id} pair={pair} busy={pending === 'resume-review'}
+        disabled={disabled || busy} start={body => void request('resume-review', body)}/>
+    : canResumeWriter(pair) ? <ResumeWriter key={pair.id + '-' + draftRevision} pair={pair} busy={pending === 'resume-writer'}
+        disabled={disabled || busy} start={body => void request('resume-writer', body)}/> : undefined;
+  return <section className="pair-panel" aria-label={single ? '单人修改' : '双人协作'}>
+    {!resume && message}
     {retry && <TestCoverage inventory={testInventory} refresh={refresh}/>}
-    {pair && !retry ? <PairProgress pair={pair} projectId={projectId} workspace={workspace} busy={busy || disabled} openTask={openTask}
-      testInventory={testInventory}
-      onBusy={value => {setBusy(value); onBusy?.(value);}} cancel={() => void request('cancel', {runId: pair.id})}/>
-      : <PairStart key={retry?.id ?? 'initial'} busy={busy} disabled={disabled} retry={retry}
+    {pair && !retry ? <PairProgress pair={pair} projectId={projectId} workspace={workspace} busy={busy || disabled} stopping={pending === 'cancel'} syncedAt={syncedAt} openTask={openTask}
+      resume={resume && <>{resume}{message}</>}
+      testInventory={testInventory} remaining={remaining} continuation={appliedRepair ?? continuation}
+      onBusy={value => {setPending(value ? 'result' : undefined); onBusy?.(value);}} cancel={() => void request('cancel', {runId: pair.id})}/>
+      : single ? <SoloStart key={retry?.id ?? 'initial'} busy={busy} disabled={disabled} retry={retry}
+        chatModels={presets} start={body => void request('start', body)}/>
+      : <PairStart key={retry?.id ?? 'initial'} busy={busy} disabled={disabled} retry={retry} chatModels={presets}
         start={body => void request('start', body)} continuation={continuation}/>}
+    {!!pair?.writerAttempts?.length && <details className="task-extra">
+      <summary>之前没完成的修改和备份 · {pair.writerAttempts.length} 次</summary>
+      {pair.writerAttempts.slice().reverse().map(item => <div key={item.id}>
+        <p>{new Date(item.finishedAt).toLocaleString('zh-CN')} · A · {modelName(item.writer)} · {item.stage === 'cancelled'
+          ? '已停止' : item.stage === 'interrupted' ? '修改中断' : executionIssue(item.error, item.writer.model) ?? '修改未完成'}</p>
+        {item.archiveHash ? <DownloadChanges taskId={pair.taskId} hash={item.archiveHash} draft/>
+          : <p className="quiet">当时没有可备份的文件改动。</p>}
+      </div>)}
+    </details>}
+    {!!pair?.reviewAttempts?.length && <details className="task-extra">
+      <summary>之前没完成的检查 · {pair.reviewAttempts.length} 次</summary>
+      {pair.reviewAttempts.map(item => <p key={item.id}>
+        {new Date(item.finishedAt).toLocaleString('zh-CN')} · B · {modelName(item.reviewer)} · {item.stage === 'cancelled'
+          ? '已停止' : item.stage === 'interrupted' ? '检查中断' : executionIssue(item.error, item.reviewer.model) ?? '没有收到完整的检查结果'}
+      </p>)}
+    </details>}
     {!!pair?.rejectedAttempts?.length && <details className="task-extra">
       <summary>之前没能启动的记录 · {pair.rejectedAttempts.length} 次</summary>
       {pair.rejectedAttempts.map(item => <p key={item.id}>
-        {new Date(item.startedAt).toLocaleString('zh-CN')} · 账号用不了 A 选的 {item.writer.model}，B 未启动。
+        {new Date(item.startedAt).toLocaleString('zh-CN')} · 账号用不了 A 选的 {item.writer.model}{single ? '。' : '，B 未启动。'}
       </p>)}
     </details>}
-    {error && error.stage === pair?.stage && error.runId === pair?.id && <p className="warning" role="alert">{error.message}</p>}
   </section>;
 }

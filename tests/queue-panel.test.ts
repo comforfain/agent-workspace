@@ -25,6 +25,20 @@ function render(items: QueueItem[], mode: QueueState['mode'] = 'draft', message?
   }))
 }
 
+test('同名项目在队列摘要和展开明细中都可区分，调换顺序后仍对应原目标', () => {
+  const projects=['A','B'].map(id=>({id,name:'Demo',path:'D:\\'+id+'\\Demo'}))
+  const items=[{...item, projectId:'A',goal:'第一项'},{...next,projectId:'B'}]
+  const view = (order:QueueItem[]) => renderToStaticMarkup(createElement(QueuePanel,{
+    queue:{items:order,mode:'draft'},projects,
+    onMove:unexpected,onRemove:unexpected,onPause:unexpected,onStart:unexpected,
+    onView:unexpected,onClear:unexpected,onCheck:unexpected,
+  }))
+  const html = view(items)
+  assert.match(html,/第一项.*Demo · A.*所属项目.*Demo · A.*第二项.*Demo · B.*所属项目.*Demo · B/)
+  assert.match(view(items.toReversed()),/第二项.*Demo · B.*所属项目.*Demo · B.*第一项.*Demo · A.*所属项目.*Demo · A/)
+  assert.doesNotMatch(html,/D:\\|private-binding/)
+})
+
 test('空队列引导从计划页加入，无启动或清空操作', () => {
   const html = render([])
   assert.match(html, /查看协作计划.*加入队列/)

@@ -1,0 +1,34 @@
+dialog.copy-versions {
+  width: min(580px, 100% - 32px); max-height: calc(100dvh - 32px);
+  padding: 0; background: #fff; color: var(--ink); font-size: 14px;
+}
+.copy-versions[open] { display: flex; flex-direction: column; }
+.version-body {
+  display: flex; flex-direction: column; align-items: stretch; gap: 13px;
+  padding: 20px 23px 24px; min-height: 0; overflow: auto; scrollbar-width: thin;
+}
+.version-body > * { flex: none; margin: 0; }
+.version-body h3 { font-size: 15px; line-height: 1.5; }
+.version-body > button { align-self: flex-start; }
+.version-location { padding: 12px 14px; border-radius: 9px; background: var(--surface); line-height: 1.5; }
+.version-location small { white-space: pre-wrap; user-select: all; margin-top: 4px; }
+.version-body label { display: flex; align-items: flex-start; gap: 8px; line-height: 1.6; cursor: pointer; }
+.version-body label input { width: 16px; height: 16px; margin-top: 2px; padding: 0; flex: none; accent-color: var(--action); }
+.version-files, .version-list { font-size: 13px; }
+.version-files ul { padding: 0; margin: 7px 0 0; list-style: none; max-height: min(28dvh, 190px); overflow: auto; }
+.version-files li { display: flex; align-items: baseline; gap: 10px; padding-block: 4px; }
+.version-files li span { flex: none; border-radius: 5px; padding: 2px 6px; background: var(--soft); color: var(--action); }
+.version-files li [data-kind=deleted] { background: #fff0e6; color: #894512; }
+.version-files li [data-kind=added] { background: #e6f5ed; color: #216553; }
+.version-files bdi { white-space: pre-wrap; }
+.version-list { display: grid; gap: 9px; }
+.version-list > div, .version-list > div > div:last-child {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.version-list > div { border-top: 1px solid var(--line); padding-top: 10px; }
+.version-list button { color: var(--action); padding: 7px 9px; border-radius: 7px; }
+.version-list button:enabled:hover { background: var(--soft); }
+@media (max-width: 500px) {
+  .version-body { padding: 15px; }
+  .version-body .dialog-actions { flex-wrap: wrap; }
+}

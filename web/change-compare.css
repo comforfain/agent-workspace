@@ -1,0 +1,78 @@
+dialog.change-compare {
+  width: min(1110px, 100% - 44px); padding: 0; background: white; overflow: hidden;
+  max-height: calc(100dvh - 44px); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.change-compare[open] { display: flex; flex-direction: column; }
+.change-compare > header {
+  display: flex; align-items: flex-start; justify-content: space-between; padding: 20px 24px;
+  gap: 16px; border-bottom: 1px solid var(--line); overflow: auto; flex: none; max-height: 38dvh;
+}
+.change-compare h2 { font-size: 20px; line-height: 1.4; color: var(--navy); }
+.change-compare header p { color: var(--muted); margin-top: 6px; }
+.change-compare > header button {
+  flex: none; display: flex; align-items: center; gap: 4px; font-size: 13px;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text);
+}
+.change-compare button:hover { background: var(--hover); }
+.change-body { display: flex; min-height: 0; max-height: 68dvh; }
+.change-files {
+  width: clamp(205px,25%,290px); flex: none; padding: 18px 12px; overflow: auto;
+  background: var(--paper); border-right: 1px solid var(--line);
+}
+.change-files > strong { display: block; margin: 0 10px 10px; color: var(--text); font-size: 13px; }
+.change-files button {
+  width: 100%; display: flex; flex-wrap: wrap; text-align: left; align-items: baseline; gap: 6px 9px;
+  padding: 10px; margin-top: 4px; border: 1px solid transparent; border-radius: 8px;
+}
+.change-files button[aria-pressed="true"] {
+  background: var(--soft); border-color: var(--action-line); color: var(--action-hover); font-weight: 600;
+}
+.change-compare [data-status] {
+  color: var(--action-hover); font-size: 12px; background: #e1e8fd; border-radius: 5px; padding: 1px 6px; font-weight: 600;
+}
+.change-compare [data-status="deleted"] { color: #913d25; background: #ffebe2; }
+.change-compare [data-status="added"] { color: #126352; background: #d9f4ea; }
+.change-compare bdi { min-width: 0; flex: 1 1 100px; }
+.change-content {
+  flex: 1; min-width: 0; overflow: auto; padding: 0 22px 24px; overscroll-behavior: contain;
+  min-height: min(28dvh,220px); outline-offset: -3px;
+}
+.change-content header {
+  display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; font-size: 16px;
+  padding: 18px 0 14px; font-weight: 600;
+}
+.change-content small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.change-block { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.change-block + .change-block { margin-top: 16px; }
+.change-block > div { padding: 13px 16px 17px; border-radius: 10px; border: 1px solid; }
+.change-block .text-before { background: #fff7f3; border-color: #f5dfd3; color: #914321; }
+.change-block .text-after { background: #effbf6; border-color: #d0ebdf; color: #13634f; }
+.change-block > div > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.change-block span { font-size: 12px; }
+.change-block pre span { color: var(--muted); }
+.change-block pre {
+  margin: 10px 0 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 15px/1.75 ui-monospace, Consolas, "Microsoft YaHei UI", monospace; tab-size: 4;
+}
+.change-block p { color: var(--muted); margin-top: 10px; }
+.change-unavailable {
+  display: flex; gap: 8px; align-items: baseline; padding: 14px 18px; border-radius: 10px;
+  background: var(--paper); color: var(--text);
+}
+.change-unavailable .glyph { align-self: flex-start; margin-top: 2px; }
+@media (max-width: 800px) {
+  dialog.change-compare { width: calc(100% - 20px); max-height: calc(100dvh - 20px); }
+  .change-compare > header { padding: 14px; gap: 8px; }
+  .change-compare h2 { font-size: 17px; }
+  .change-compare header p { font-size: 13px; }
+  .change-body { flex-direction: column; max-height: 76dvh; }
+  .change-files {
+    width: 100%; max-height: 20dvh; padding: 6px; border: 0; border-bottom: 1px solid var(--line);
+  }
+  .change-files > strong { display: none; }
+  .change-files button { padding: 6px 8px; margin: 0; }
+  .change-content { flex: auto; padding: 0 12px 14px; min-height: 0; }
+  .change-block { grid-template-columns: 100%; gap: 5px; }
+  .change-block > div { padding: 11px 13px; }
+  .change-block pre { font-size: 14px; }
+}

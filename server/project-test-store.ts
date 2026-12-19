@@ -24,6 +24,12 @@ export function testReportStore<T extends {checkedAt:string}>(dataDir: string, k
   const root = join(dataDir, kind)
   const path = (key: string) => join(root, createHash('sha256').update(key).digest('hex') + '.json')
   return {
+    has(key: string) {
+      const dir = lstatSync(root, {throwIfNoEntry:false})
+      if (!dir) return false
+      if (!dir.isDirectory()) throw Error('补测记录目录无效。')
+      return !!lstatSync(path(key), {throwIfNoEntry:false})
+    },
     save(key: string, version: string, report?: T) {
       mkdirSync(root, {recursive:true, mode:0o700})
       if (!lstatSync(root).isDirectory()) throw Error('补测记录目录无效。')

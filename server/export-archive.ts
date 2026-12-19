@@ -1,6 +1,7 @@
 import { crc32 } from 'node:zlib'
 import { previewPath } from '../shared/preview.ts'
 import { httpError } from './http-input.ts'
+import { checkPaths } from './verification-store.ts'
 
 const maxFiles = 128
 const maxBytes = 16 * 1024 * 1024
@@ -36,14 +37,48 @@ export function exportArchive(files: readonly {path: string; content: string}[])
     }
   }
 
-  // 小型文本包使用 ZIP Store。固定 DOS 日期为 1980-01-01，使同一份快照的导出字节稳定。
+  return zipStore(files)
+}
+
+// 本地副本允许 .gitignore 之类的普通隐藏文件，文件名也不经过网页 URL 解码。
+export function checkArchivePaths(files: readonly {path: string}[]) {
+  const keys = files.map(({path}) => {
+    if (typeof path !== 'string' || path.length > 2048 || path.split('/').some(part => Buffer.byteLength(part) > 255)) {
+      throw httpError(409, '归档的文件路径过长或无效。')
+    }
+    const key = path.normalize('NFKC').toUpperCase().replace(/ +\./g, '.')
+    const parts = key.split('/')
+    if (parts.length !== path.split('/').length || parts.some(part => /^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(part))) {
+      throw httpError(409, '归档包含不安全的路径分隔符或短文件名。')
+    }
+    return {path: key}
+  })
+  checkPaths(files)
+  checkPaths(keys)
+}
+
+export function exportBinaryArchive(files: readonly {path: string; content: Buffer}[]): Buffer {
+  if (!files.length || files.length > maxFiles) throw httpError(409, '归档需要 1 至 128 个文件。')
+  checkArchivePaths(files)
+  let bytes = 0
+  for (const file of files) {
+    if (!Buffer.isBuffer(file.content)) throw httpError(409, '归档文件内容不完整。')
+    bytes += file.content.length
+  }
+  // 在 16 MiB 原始文件之外为说明和清单预留空间。
+  if (bytes > maxBytes + 1024 * 1024) throw httpError(409, '归档内容过大。')
+  return zipStore(files)
+}
+
+function zipStore(files: readonly {path: string; content: string | Buffer}[]): Buffer {
+  // 使用 ZIP Store。固定 DOS 日期为 1980-01-01，使同一份快照的导出字节稳定。
   const body: Buffer[] = []
   const directory: Buffer[] = []
   let offset = 0
   let directorySize = 0
   for (const {path, content} of files) {
     const name = Buffer.from(path)
-    const data = Buffer.from(content)
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)

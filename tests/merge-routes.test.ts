@@ -102,6 +102,11 @@ test('本地合并和回退需分别确认，保护用户改动并以真实 Git 
   }
   const a = task.workspaces.find(workspace => workspace.slot === 'A')!.path
   const current = async () => (await app.inject(base + '/competition')).json<Result>().competition
+  const listedOutcome = async () => {
+    const response = await app.inject('/api/projects/' + projectId + '/tasks')
+    assert.equal(response.statusCode, 200, response.body)
+    return response.json<{tasks: {id: string; outcome?: string}[]}>().tasks.find(item => item.id === task.id)?.outcome
+  }
   const started = await post(base + '/competition', { confirmWrite: true })
   assert.equal(started.statusCode, 202, started.body)
   const competitionId = started.json<Result>().competition.id
@@ -153,6 +158,7 @@ test('本地合并和回退需分别确认，保护用户改动并以真实 Git 
   // 相同字节通过复测后也必须重新审批，不能复用旧预览。
   const first = await verifyAndSelect(null)
   const old = await preview('merge', first.id)
+  assert.equal(await listedOutcome(), 'reviewed', '选版和预览都没有写入原项目')
   await baseline()
   const review = await verifyAndSelect(first.runId)
   const approvedCandidate = (await current()).candidates.find(c => c.id === review.candidateId)!
@@ -219,6 +225,7 @@ test('本地合并和回退需分别确认，保护用户改动并以真实 Git 
   assert.equal(merged.merge?.status, 'merged')
   assert.equal(merged.merge.mergeCommit, commit)
   assert.equal(merged.merge.rollbackCommit, null)
+  assert.equal(await listedOutcome(), 'merged')
   assert.deepEqual((await app.inject(base + '/result-merge')).json(), {}, '已验收的合并记录不冒充直接采用')
   assert.equal(await git('rev-list', '--parents', '-1', 'HEAD'), commit + ' ' + baseHead)
   assert.equal(await git('branch', '--show-current'), 'main')
@@ -275,6 +282,7 @@ test('本地合并和回退需分别确认，保护用户改动并以真实 Git 
   app = await open()
   assert.deepEqual((await current()).merge, restored.merge)
   assert.equal((await current()).workflow, 'rolled_back')
+  assert.equal(await listedOutcome(), 'rolled_back', '重启后列表保留撤销记录')
   assert.equal((await post(previewUrl, { operation: 'rollback', reviewId: review.id })).statusCode, 409)
   assert.equal(await head(), reverse)
   assert.deepEqual(calls.sort(), ['A', 'B'])

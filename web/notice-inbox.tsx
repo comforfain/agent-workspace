@@ -10,6 +10,10 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {month: '2-digit', day: '2-d
 export function noticeLabel(item: TaskNotice) {
   if (item.kind === 'queue') return item.runId === 'paused' ? '队列已暂停' :
     item.result === 'complete' ? '队列全部完成' : '队列已结束，请查看结果';
+  if (item.kind === 'collaboration') {
+    const name = item.mode === 'solo' ? '单人修改' : '双人协作';
+    return name + (item.result === 'complete' ? '已完成' : item.result === 'cancelled' ? '已停止' : '需要查看');
+  }
   if (item.result === 'attention') return '需要查看';
   if (item.result === 'cancelled') return '已停止';
   // 手动执行只报告本轮结束，不能据此推断页面检查、验收或采纳结果。

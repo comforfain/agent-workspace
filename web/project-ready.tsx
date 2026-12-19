@@ -16,7 +16,7 @@ type Check = {
 };
 
 const options = {
-  empty: {title: '从空文件夹开始', action: '确认并创建项目'},
+  empty: {title: '从空文件夹开始', action: '确认并保存初始版本'},
   initial: {title: '先把现有程序保存为第一个版本', action: '确认并保存初始版本'},
   changes: {title: '先保存当前改动', action: '确认并保存当前版本'},
 };
@@ -95,7 +95,9 @@ export function useProjectReady(project: Project, enabled: boolean) {
     setState({owner, plan: previous, saving: !!previous});
     try {
       const body = previous ? {confirm: true, token: previous.token} : undefined;
-      const plan = await api<ProjectPreparation>(path, body, controller.signal);
+      // 只读检查超时后可以重新检查，保存版本时不因读超时中断写入。
+      const signal = previous ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+      const plan = await api<ProjectPreparation>(path, body, signal);
       if (controller.signal.aborted) return;
       if (!plan || !['ready', 'empty', 'initial', 'changes', 'blocked'].includes(plan.kind) ||
           ![plan.files, plan.excluded, plan.deleted ?? []].every(paths => Array.isArray(paths) &&
@@ -109,7 +111,8 @@ export function useProjectReady(project: Project, enabled: boolean) {
     } catch (err) {
       if (controller.signal.aborted) return;
       // 写入可能已经成功。丢弃旧凭证，只允许重新读取项目状态，不重放确认。
-      const error = err instanceof Error && !(err instanceof TypeError) && err.message.trim() ? err.message :
+      const error = !previous && err instanceof Error && err.name === 'TimeoutError' ? '检查项目文件超时，请重新检查。'
+        : err instanceof Error && !(err instanceof TypeError) && err.message.trim() ? err.message :
         previous ? '未收到保存结果。请恢复连接后重新检查项目。' : '无法连接本地工作台，请稍后重新检查。';
       setState({owner, error});
     } finally {
@@ -169,5 +172,7 @@ export function useProjectReady(project: Project, enabled: boolean) {
   // 已有准备清单或测试遗漏提示的项目，沿用那里的重新检查按钮。
   const profileRefresh = ready && (!plan?.testInventory || plan.testInventory.status === 'complete') ? refresh : undefined;
   const setup = {running: settingUp, message: current?.setupMessage, start, cancel};
-  return {ready, panel, refresh, busy, profile: plan?.kind === 'blocked' ? undefined : plan?.profile, profileRefresh, setup};
+  const base = ready && plan?.branch && plan.baseCommit ? {branch: plan.branch, baseCommit: plan.baseCommit} : undefined;
+  return {ready, base, panel, refresh, busy, saving: !!current?.saving || settingUp,
+    profile: plan?.kind === 'blocked' ? undefined : plan?.profile, profileRefresh, setup};
 }

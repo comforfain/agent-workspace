@@ -3,7 +3,9 @@ import type { Candidate, CandidateExecution, Competition } from '../server/compe
 import type { AcceptanceLane, AcceptanceRun } from '../shared/acceptance';
 import { AgentContext, executionAgentId } from './agents';
 import { laneInProgress } from './fusion';
+import { pairActive, type PairRun } from '../shared/pair';
 import { fileStatus } from './review';
+import { parsePatch } from './file-changes';
 import './comparison.css';
 
 export const executionStatuses: Record<CandidateExecution['status'], string> = {
@@ -11,8 +13,14 @@ export const executionStatuses: Record<CandidateExecution['status'], string> = {
   failed: '执行失败', cancelled: '已停止', interrupted: '执行中断',
 };
 
-export function executionDuration(execution: Pick<CandidateExecution, 'status' | 'startedAt' | 'finishedAt'>) {
-  const end = execution.finishedAt ? Date.parse(execution.finishedAt) : laneInProgress(execution) ? Date.now() : NaN;
+type TimedRun = Pick<CandidateExecution, 'status' | 'startedAt' | 'finishedAt'> | Pick<PairRun, 'stage' | 'startedAt' | 'finishedAt'>;
+
+export function timerRunning(execution: TimedRun) {
+  return !execution.finishedAt && ('stage' in execution ? pairActive(execution.stage) : laneInProgress(execution));
+}
+
+export function executionDuration(execution: TimedRun) {
+  const end = execution.finishedAt ? Date.parse(execution.finishedAt) : timerRunning(execution) ? Date.now() : NaN;
   const ms = end - Date.parse(execution.startedAt);
   if (!Number.isFinite(ms) || ms < 0) return '未记录';
   if (ms < 1000) return `${ms} ms`;
@@ -98,28 +106,6 @@ function Metrics({columns, run}: {columns: Column[]; run?: AcceptanceRun}) {
       </tbody>
     </table>
   </div>;
-}
-
-// 只识别统一差异格式中的区块正文。文件名头不计入行数，正文里的 +++ 和 --- 仍是真实改动。
-export function parsePatch(patch: string) {
-  let inHunk = false;
-  let added = 0;
-  let removed = 0;
-  const lines = patch.split('\n').map(text => {
-    let kind = '';
-    if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(text)) {
-      inHunk = true;
-      kind = 'diff-range';
-    } else if (inHunk && text.startsWith('+')) {
-      added++;
-      kind = 'diff-insert';
-    } else if (inHunk && text.startsWith('-')) {
-      removed++;
-      kind = 'diff-remove';
-    } else if (!inHunk) kind = 'diff-meta';
-    return {text, kind};
-  });
-  return {lines, added, removed, inHunk};
 }
 
 function FilePane({column, path}: {column: Column; path: string}) {

@@ -5,6 +5,7 @@ export type ProjectPreparation = {
   kind: 'ready' | 'empty' | 'initial' | 'changes' | 'blocked'
   message: string
   branch?: string
+  baseCommit?: string
   token?: string
   files: string[]
   excluded: string[]

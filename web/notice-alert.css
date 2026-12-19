@@ -1,22 +1,22 @@
 .notice-bell { position: relative; }
 .notice-bell > span {
   position: absolute; top: -3px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px;
-  border-radius: 12px; background: var(--green); color: #fff; font: 600 11px/17px "Segoe UI", sans-serif;
+  border-radius: 12px; background: var(--action); color: #fff; font: 600 11px/17px "Segoe UI", sans-serif;
   box-shadow: 0 0 0 2px white; font-variant-numeric: tabular-nums;
 }
 .notice-toast {
   position: fixed; z-index: 8; right: 18px; top: calc(var(--bar) + 10px);
   display: flex; align-items: center; gap: 12px; width: min(410px, 100% - 36px);
-  padding: 14px 9px 14px 16px; border: 1px solid #d1dfd6; border-radius: 14px; background: white;
-  box-shadow: 0 8px 30px #1d392722, 0 1px 4px #244f3c0a; color: var(--ink);
+  padding: 14px 9px 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: white;
+  box-shadow: 0 8px 30px #15244222, 0 1px 4px #1524420a; color: var(--ink);
 }
-.notice-symbol { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; background: #e4f3ea; color: #21694d; }
+.notice-symbol { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--soft); color: var(--action); }
 .notice-toast[data-result="attention"] .notice-symbol { background: #fbecd8; color: #8f5214; }
-.notice-toast[data-result="cancelled"] .notice-symbol { background: #edf0ef; color: var(--muted); }
+.notice-toast[data-result="cancelled"] .notice-symbol { background: var(--hover); color: var(--muted); }
 .notice-toast [role="status"] { min-width: 0; flex: 1; font-size: 14px; }
 .notice-toast [role="status"] span { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.notice-view { flex: none; background: #e8f3ed; color: var(--green); padding: 8px 10px; border-radius: 8px; font-weight: 600; font-size: 13px; }
-.notice-view:hover:enabled { background: #dbece1; }
+.notice-view { flex: none; background: var(--soft); color: var(--action); padding: 8px 10px; border-radius: 8px; font-weight: 600; font-size: 13px; }
+.notice-view:hover:enabled { background: var(--soft); }
 @container conversation (max-width: 410px) {
   .workspace-bar .current-project, .workspace-bar .crumb-slash { display: none; }
   .workspace-bar .bar-actions { gap: 4px; }

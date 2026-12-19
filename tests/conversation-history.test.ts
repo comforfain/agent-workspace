@@ -83,3 +83,50 @@ test('会话中断时如实展示状态及项目路径，不借用其他会话�
   assert.match(html, /执行中断.*\/project\/base.*未收到原生会话 ID/s)
   assert.doesNotMatch(html, /开始时间|工具记录|native-123|沿用此会话/)
 })
+
+const discussion = 'discussion:123'
+const question = event(3, 'user', '请两位看看', discussion)
+const answerA: RunEvent = {...event(4, 'assistant', '助手 B 正在补充 <b>这是正文</b>', discussion), slot:'A'}
+const startB: RunEvent = {...event(5, 'info', '开始处理', discussion), slot:'B'}
+const answerB: RunEvent = {...event(6, 'assistant', '补充建议', discussion), slot:'B'}
+
+test('同一段会话区分单聊和讨论，用事件来源标明 A、B，忽略模型自报身份', () => {
+  const events = [event(1, 'user', '单独问 B'), event(2, 'assistant', '普通回答'), question, answerA, startB, answerB]
+  const html = render(createElement(Timeline, {events, slot:'B'}))
+  assert.match(html, /助手 B<\/strong>.*普通回答.*双人讨论.*请两位看看.*助手 A<\/strong>.*分析.*&lt;b&gt;.*助手 B<\/strong>.*补充.*补充建议/s)
+  assert.doesNotMatch(html, /<b>这是正文|current-default|discussion-progress/)
+  const single = render(createElement(Timeline, {events:[...events, event(7,'user','单独问 B')],slot:'B',running:true}))
+  assert.doesNotMatch(single, /discussion-progress/)
+})
+
+test('只有工作台标出的 B 事件才表示 B 已接手，工具记录按助手折叠，结束时移除进度', () => {
+  const show = (events: RunEvent[]) => render(createElement(Timeline, {events,slot:'A',running:true}))
+  assert.match(show([question,answerA]), /discussion-progress.*助手 A 正在分析/s)
+  const steps: RunEvent[] = [question,answerA,
+    {...event(5,'tool','A 查找文件',discussion),slot:'A'},
+    {...startB,id:6}, {...event(7,'tool','B 核对文件',discussion),slot:'B'}]
+  const html = show(steps)
+  assert.match(html, /<summary>.*A 的执行记录.*1 条.*A 查找文件.*<\/details>.*<summary>.*B 的执行记录.*2 条.*B 核对文件.*discussion-progress.*助手 B 正在核对/s)
+  assert.equal(html.match(/<details\b/g)?.length, 2)
+  assert.doesNotMatch(show([...steps,event(8,'info','停止',discussion)]), /discussion-progress/)
+  const error = show([...steps,{...event(8,'error','无法读取',discussion),slot:'B'}])
+  assert.match(error, /助手 B · 执行错误.*无法读取/s)
+  assert.doesNotMatch(error, /discussion-progress/)
+})
+
+test('讨论检查器区分已回复、进行中和未回复，不把默认模型或原生会话当成两人的共同配置', () => {
+  const show = (events: RunEvent[],status:Session['status']) => render(createElement(Inspector, {
+    session:{...session,workspacePath:undefined,status}, slot:'A', events, onClose() {},
+  }))
+  const working = show([question,answerA,startB], 'running')
+  assert.match(working,/双人讨论.*A · 分析.*已回复.*B · 补充.*进行中.*默认模型.*current-default.*助手 B 的原生会话/s)
+  assert.doesNotMatch(working, /实际模型|本轮模型|后续追问将沿用此会话/)
+  const pending = show([question,answerA], 'running')
+  assert.match(pending, /A · 分析.*进行中.*B · 补充.*等待 A/s)
+  assert.doesNotMatch(pending, /会接着这段对话回答/)
+  const failed = show([question,answerA,startB,event(6,'error','运行失败',discussion)], 'failed')
+  assert.match(failed, /执行失败.*A · 分析.*已回复.*B · 补充.*未回复/s)
+  assert.doesNotMatch(failed, /进行中|等待 A/)
+  const finished = show([question,answerA,startB,answerB], 'succeeded')
+  assert.match(finished,/本轮完成.*A · 分析.*已回复.*B · 补充.*已回复/s)
+})

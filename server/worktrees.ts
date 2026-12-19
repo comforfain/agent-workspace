@@ -104,11 +104,11 @@ async function changes(cwd: string, flags: string[], inspectSubmoduleFiles = tru
   return raw.split('\0').filter(Boolean).map(entry => entry.slice(3))
 }
 
-export async function inspectBase(projectPath: string): Promise<string> {
+export async function inspectBase(projectPath: string, dirtyMessage?:string): Promise<string> {
   const cwd = await gitRoot(projectPath)
   const base = await head(cwd).catch((error: Error) => { throw conflict('项目需要至少一个可读取的 Git 提交。' + error.message) })
   const changed = await changes(cwd, await filterFlags(cwd))
-  if (changed.length) throw conflict('项目存在未提交修改，请先处理这些文件：' + changed.slice(0, 5).join('、'))
+  if (changed.length) throw conflict(dirtyMessage ?? '项目存在未提交修改，请先处理这些文件：' + changed.slice(0, 5).join('、'))
   return base
 }
 

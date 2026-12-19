@@ -1,26 +1,26 @@
 .edit-prompts button.edit-pick {
-  background: #e7f5ef; color: #105840; border-color: #b9dfd0; font-weight: 650;
+  background: var(--soft); color: var(--action-hover); border-color: var(--action-line); font-weight: 650;
 }
 .edit-prompts button.edit-pick .glyph { display: block; }
 .edit-target {
-  margin: 10px 0 2px; padding: 4px 5px 4px 10px; border-radius: 8px; background: #ecf6f1;
-  display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: #155943;
+  margin: 10px 0 2px; padding: 4px 5px 4px 10px; border-radius: 8px; background: var(--soft);
+  display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--action-hover);
 }
 .edit-target details { flex: 1; min-width: 0; }
 .edit-target summary { cursor: pointer; font-weight: 600; padding: 4px 0; overflow-wrap: anywhere; }
-.edit-target details p, .edit-target code { font-size: 12px; color: #49665b; margin: 5px 0; }
+.edit-target details p, .edit-target code { font-size: 12px; color: var(--muted); margin: 5px 0; }
 .edit-target code { display: block; overflow-wrap: anywhere; }
 .edit-target button { padding: 6px; color: inherit; border-radius: 6px; }
-.edit-target button:hover { background: #d8eee4; }
+.edit-target button:hover { background: var(--soft); }
 .edit-target .glyph { display: block; width: 16px; height: 16px; }
 .preview-dialog.pick-dialog { padding-bottom: 12px; font-size: 14px; }
 .pick-heading { position: sticky; top: 0; background: white; z-index: 2; padding-bottom: 10px; }
 .pick-heading .preview-tools { position: static; padding-bottom: 6px; }
-.pick-heading strong { display: flex; align-items: center; gap: 7px; color: var(--green); font-size: 16px; margin-right: auto; }
-.pick-heading p, .pick-dialog .pick-hint { font-size: 13px; color: #4c695e; line-height: 1.6; text-wrap: pretty; }
+.pick-heading strong { display: flex; align-items: center; gap: 7px; color: var(--action); font-size: 16px; margin-right: auto; }
+.pick-heading p, .pick-dialog .pick-hint { font-size: 13px; color: var(--muted); line-height: 1.6; text-wrap: pretty; }
 .pick-heading p.warning { color: #943505; margin-top: 6px; }
 .pick-dialog .pick-hint { text-align: center; margin-top: 10px; font-size: 12px; }
-.pick-dialog .preview-window { box-shadow: 0 0 0 1px #cbdfd5; }
+.pick-dialog .preview-window { box-shadow: 0 0 0 1px var(--action-line); }
 @container (max-width: 445px) {
   .edit-prompts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .edit-prompts button { justify-content: center; min-height: 34px; }

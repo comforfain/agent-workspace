@@ -1,0 +1,12 @@
+.manual-approval.pair-panel { margin: 0; }
+.manual-approval .pair-setup { gap: 12px; }
+.manual-approval .result-agree {
+  display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 400; cursor: pointer;
+}
+.manual-approval .result-agree input { width: 16px; height: 16px; margin: 0; padding: 0; }
+.manual-approval .pair-consent button { margin-inline-start: auto; }
+@container manual (max-width: 620px) {
+  .manual-approval .team-models:not(.solo-model) summary { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .manual-approval .team-models:not(.solo-model) .team-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
+  .manual-approval .agent-pair { grid-template-columns: minmax(0, 1fr); }
+}

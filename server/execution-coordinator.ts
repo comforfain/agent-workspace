@@ -7,7 +7,8 @@ import type { Store } from './store.ts'
 import type { Task } from './task-store.ts'
 import { checkWebFusion } from './web-fusion-check.ts'
 import type { WorktreePlan } from './worktrees.ts'
-import { inspectResult } from './local-checks.ts'
+import type { FollowUp } from '../shared/follow-up.ts'
+import { inspectWithHistory } from './repair-check.ts'
 import { planLocalRepair } from './local-repair.ts'
 import type { LocalReport } from '../shared/local-checks.ts'
 
@@ -28,7 +29,7 @@ export function executionCoordinator(options: ExecutionOptions) {
   const active = new Map<string, { record: Competition; stop: () => void; done: Promise<void> }>()
 
   function start(task: Task, project: string, record: Competition, prompt: string | ReadonlyMap<string, string>, release: () => void,
-    outputHashes?: Map<string, string>, local?: {repair: boolean}) {
+    outputHashes?: Map<string, string>, local?: {repair: boolean; baseline?:FollowUp}) {
     const fusion = record.fusion
     const checks = new Map<string, LocalReport>()
     const hashes = outputHashes ?? new Map<string,string>()
@@ -134,7 +135,7 @@ export function executionCoordinator(options: ExecutionOptions) {
       if (!fusion) {
         if (local && output && lane.status === 'succeeded' && !stopped) {
           try {
-            checks.set(lane.id, await inspectResult(project, output, lane.slot, controller.signal))
+            checks.set(lane.id, await inspectWithHistory(project, output, lane.slot, local.baseline, controller.signal))
           } catch (error) {
             if (!stopped) options.onError(error)
           }

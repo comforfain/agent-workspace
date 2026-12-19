@@ -4,11 +4,14 @@
 }
 .export-heading { flex-wrap: wrap; gap: 5px 10px; }
 .export-heading .secondary { flex: none; padding: 6px 11px; gap: 5px; }
-.export-control .secondary { color: var(--green); border-color: #cbded4; text-align: left; }
-.export-control .secondary:hover:enabled { border-color: #85bba5; background: #f8fcfa; }
+.export-control .secondary { color: var(--action); border-color: var(--action-line); text-align: left; }
+.export-control .secondary:hover:enabled { border-color: var(--action-border); background: var(--surface); }
 .export-heading .glyph { width: 15px; height: 15px; }
 .export-heading [aria-expanded=true] .glyph { transform: rotate(180deg); }
 .export-formats { flex-wrap: wrap; margin: 9px 0 6px; }
 .export-formats .secondary { flex: 1 1 195px; min-width: 0; padding: 9px 12px; }
 .export-formats small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.export-control [role=status] { margin-top: 5px; color: var(--green); font-weight: 600; }
+.export-control [role=status] { margin-top: 5px; color: var(--action); font-weight: 600; }
+.export-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.export-progress .secondary { padding: 5px 10px; }
+.export-progress [role] { margin: 0; overflow-wrap: anywhere; }

@@ -1,0 +1,67 @@
+#result-review { scroll-margin-top: 18px; min-width: 0; }
+#result-review:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; border-radius: 15px; }
+.review-picker, .result-review {
+  border: 1px solid var(--line); border-radius: 14px; margin: 14px 0; background: #fff;
+  color: var(--ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.review-picker > header, .result-review > header, .review-target {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+}
+.review-picker, .result-review > header { padding: 14px 18px; }
+.review-picker > header, .result-review > header { justify-content: space-between; }
+.review-picker header strong, .review-target strong { font-size: 16px; font-weight: 650; }
+.review-both { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.review-both p, .review-picker p, .review-target span, .result-review #review-scope, .review-verdict p {
+  margin: 2px 0 0; font-size: 13px; color: var(--muted);
+}
+.review-picker header > div { flex: 1 1 250px; }
+.review-picker #compare-scope { margin-top: 6px; }
+.review-picker > [role="group"] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 14px; }
+.review-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.review-picker .review-switch [aria-pressed] {
+  flex-direction: row; align-items: center; font-size: 14px; font-weight: 600; padding: 6px 14px;
+}
+.review-switch span { font-size: 12px; color: var(--action); }
+.review-switch .review-attention { color: #934426; }
+.review-picker [aria-pressed] {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: left;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+}
+.review-picker [aria-pressed]:hover:enabled { background: var(--hover); border-color: var(--control-line); }
+.review-picker [aria-pressed="true"] { background: var(--paper); border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.review-option-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 15px; font-weight: 650; }
+.review-option-name span { color: var(--action); font-size: 12px; font-weight: 600; }
+.review-option-name [data-purpose="retry"], .review-option-name [data-trial="issue"] { color: #934426; }
+.review-option-name [data-purpose="check"] { color: var(--muted); }
+.review-option-result { font-size: 14px; font-weight: 500; }
+.review-option-source { margin-top: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.review-picker [data-tone="warn"] .review-option-result { color: #934426; }
+.review-picker [data-tone="ok"] .review-option-result { color: var(--action-hover); }
+.result-review { --tint: #eff2f5; --accent: #425d71; padding-bottom: 2px; }
+.result-review[data-tone="ok"] { --tint: var(--soft); --accent: var(--action-hover); }
+.result-review[data-tone="warn"] { --tint: #fff4e5; --accent: #8c4615; }
+.result-review > header { padding-bottom: 4px; }
+.review-both button, .review-picker > header button, .result-review > header button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 14px; border-radius: 9px;
+}
+.result-review #review-scope { margin: 0 18px 12px; }
+.result-review #review-scope:first-child { margin-top: 13px; }
+.result-review[data-compact] #review-scope { margin-bottom: 6px; }
+.result-review[data-compact] .check-row > details { border-top: 1px solid var(--line); }
+.review-verdict {
+  display: flex; align-items: flex-start; gap: 12px; padding: 13px 15px;
+  margin: 0 16px 12px; background: var(--tint); border-radius: 10px; color: var(--accent);
+}
+.review-symbol {
+  display: grid; place-items: center; width: 22px; height: 22px; flex: none; font-weight: 700;
+  background: var(--accent); color: white; border-radius: 50%;
+}
+.review-verdict strong { font-size: 15px; font-weight: 650; }
+.review-verdict div > span { display: block; color: var(--muted); font-size: 12px; margin-top: 5px; }
+.result-review .check-report, .result-review .project-tests {
+  margin: 0; background: transparent; border-radius: 0; border: 0;
+}
+.result-review .project-tests { padding: 0 16px 12px; }
+.result-review .project-test-main:first-child { margin-top: 0; }
+.result-review .test-coverage, .result-review .supplemented-files, .result-review .check-scope { margin: 0 16px 12px; }
+.result-review .check-scope { color: var(--muted); font-size: 13px; }

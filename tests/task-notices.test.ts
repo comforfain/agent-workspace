@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {AutomaticStatus} from '../shared/automatic.ts'
+import type {PairRun, PairStage} from '../shared/pair.ts'
 import type {Competition} from '../server/competition-store.ts'
+import {loadComponent} from './render-component.ts'
 import {
-  automaticSample, competitionSample, markRead, observe, restoreBook, sameRun,
+  automaticSample, collaborationSample, competitionSample, markRead, observe, restoreBook, sameRun,
   type NoticeTask, type NoticeBook, type Sample,
 } from '../web/task-notices.ts'
 
@@ -18,6 +20,137 @@ function apply(book: NoticeBook, value: Sample, read = false) {
 function manual(status: Competition['status'], finishedAt: string | null = null, fusion?: Competition['fusion']) {
   return competitionSample(task, {id: 'round', taskId: task.id, status, finishedAt, fusion} as Competition)
 }
+
+const receipt: PairRun = {
+  id: 'run-1', taskId: task.id, stage: 'writing', startedAt: 'start',
+  writer: {agentId: 'codex', model: 'first', reasoningEffort: 'low'},
+  reviewer: {agentId: 'codex', model: 'second', reasoningEffort: 'low'},
+  rounds: [{summary: '私有审查内容', snapshotHash: 'hash', files: []}],
+}
+
+test('单人修改沿用执行编号，刷新后能区分修改完成、停止和中断，不暗示有第二位助手检查', async () => {
+  const {noticeLabel} = await loadComponent<typeof import('../web/notice-inbox.tsx')>('web/notice-inbox.tsx')
+  const solo: PairRun = {...receipt, mode: 'solo', reviewer: null}
+  const start = competitionSample(task, null, solo)!
+  assert.deepEqual(start.watch, {projectId: task.projectId, taskId: task.id, title: '阅读清单',
+    kind: 'collaboration', mode: 'solo', runId: 'run-1', attempt: 0})
+  const book = restoreBook(JSON.stringify(apply(empty(), start)))
+  assert.deepEqual(book.active, [start.watch])
+  const sample = (stage: PairStage, finishedAt?: string) => collaborationSample(book.active[0],
+    {id: solo.id, taskId: task.id, stage, mode: 'solo', finishedAt, attempt: 0})
+  for (const stage of ['writing', 'cancelling'] as const) {
+    assert.equal(apply(book, sample(stage)!), book)
+    assert.equal(sample(stage, 'end'), undefined)
+  }
+  for (const [stage, label] of [
+    ['written', '单人修改已完成'], ['cancelled', '单人修改已停止'],
+    ['failed', '单人修改需要查看'], ['interrupted', '单人修改需要查看'],
+  ] as const) {
+    assert.equal(sample(stage), undefined)
+    const end = sample(stage, 'end')!
+    const updated = apply(book, end)
+    assert.deepEqual(updated.active, [])
+    assert.equal(noticeLabel(updated.items[0]), label)
+    assert.equal(apply(updated, end), updated)
+    assert.deepEqual(restoreBook(JSON.stringify(updated)), updated)
+    assert.doesNotMatch(JSON.stringify(updated), /私有|reviewer|summary/)
+  }
+})
+
+test('不把单人修改当成双人审查通过，忽略不匹配的阶段、模式和存储记录', () => {
+  const start = competitionSample(task, null, {...receipt, mode: 'solo', reviewer: null})!
+  const pair = competitionSample(task, null, receipt)!
+  assert.equal(sameRun(start.watch, pair.watch), false)
+  const summary = {id: receipt.id, taskId: task.id, attempt: 0, finishedAt: 'end'}
+  assert.equal(collaborationSample(pair.watch, {...summary, stage: 'written'}), undefined)
+  assert.equal(collaborationSample(start.watch, {...summary, stage: 'passed', mode: 'solo'}), undefined)
+  assert.equal(collaborationSample(start.watch, {...summary, stage: 'failed'}), undefined)
+  assert.equal(collaborationSample(start.watch, {...summary, mode: 'unknown' as 'solo', stage: 'failed'}), undefined)
+  assert.equal(collaborationSample(start.watch, {...summary, finishedAt: undefined, mode: 'solo', stage: 'reviewing'}), undefined)
+  assert.deepEqual(restoreBook(JSON.stringify({active: [{...start.watch, mode: 'unknown'}],
+    items: [{...start.watch, kind: 'pair', result: 'complete', at: 120, read: false}]})), empty())
+})
+
+test('双人协作启动后只报告本轮最终结果，刷新后继续跟踪，不保留审查内容或错误详情', () => {
+  const start = competitionSample(task, null, receipt)!
+  assert.deepEqual(start.watch, {projectId: task.projectId, taskId: task.id, title: '阅读清单',
+    kind: 'collaboration', runId: 'run-1', attempt: 0})
+  const summary = (stage: PairStage, finishedAt?: string) =>
+    collaborationSample(start.watch, {id: 'run-1', taskId: task.id, stage, finishedAt, attempt: 0})
+  const book = restoreBook(JSON.stringify(apply(empty(), start)))
+  assert.deepEqual(book.active, [start.watch])
+  for (const stage of ['writing', 'reviewing', 'repairing', 'rechecking', 'cancelling'] as const) {
+    assert.equal(apply(book, summary(stage)!), book)
+    assert.equal(summary(stage, 'end'), undefined)
+  }
+  assert.equal(collaborationSample(start.watch, {...receipt, taskId: 'other', attempt: 0}), undefined)
+  assert.equal(collaborationSample(start.watch, {...receipt, attempt: -1}), undefined)
+  for (const stage of ['passed', 'failed', 'attention', 'interrupted', 'cancelled'] as const) {
+    assert.equal(summary(stage), undefined)
+    const end = summary(stage, 'end')!
+    assert.equal(apply(empty(), end).items.length, 0)
+    const completed = apply(book, end)
+    assert.equal(completed.active.length, 0)
+    assert.equal(completed.items[0].result, stage === 'passed' ? 'complete' : stage === 'cancelled' ? 'cancelled' : 'attention')
+    assert.equal(apply(completed, end), completed)
+    assert.equal(apply(completed, start), completed)
+    assert.deepEqual(restoreBook(JSON.stringify(completed)), completed)
+  }
+})
+
+test('双人协作换模型后丢弃迟到的启动回执和失败提醒，只接收新编号的结果', () => {
+  const initial = {...receipt, id: 'r1', rounds: []}
+  const retry: PairRun = {...initial, id: 'r2', rejectedAttempts: [{...initial, finishedAt: 'end', error: '私有详情'}]}
+  const first = competitionSample(task, null, initial)!
+  const second = competitionSample(task, null, retry)!
+  const failed = competitionSample(task, null, {...initial, stage: 'failed', finishedAt: 'end'})!
+  const old = apply(apply(empty(), first), failed)
+  const active = apply(old, second)
+  assert.equal(active.items.length, 0)
+  assert.equal(active.active[0].attempt, 1)
+  assert.equal(apply(active, first), active)
+  assert.equal(apply(active, failed), active)
+  const done = apply(active, competitionSample(task, null, {...retry, stage: 'passed', finishedAt: 'end'})!, true)
+  assert.equal(done.items[0].read, true)
+  assert.equal(done.items[0].runId, 'r2')
+  assert.doesNotMatch(JSON.stringify(done), /私有详情|私有内容/)
+  assert.equal(apply(done, first), done)
+  assert.equal(apply(done, failed), done)
+})
+
+test('只重跑 B 也算新一轮，保留 A 的换模型次数，刷新后只提醒新一轮的结果', () => {
+  for (const stage of ['reviewing', 'rechecking'] as const) {
+    const previous: PairRun = {...receipt, stage, rejectedAttempts: stage === 'reviewing' ? undefined : [
+      {...receipt, id: 'rejected', finishedAt: 'before', error: '私有拒绝原因'},
+    ]}
+    const first = competitionSample(task, null, previous)!
+    const interrupted = competitionSample(task, null, {...previous, stage: 'interrupted', finishedAt: 'stop'})!
+    const old = apply(apply(empty(), first), interrupted)
+    const retry: PairRun = {...previous, id: 'retry-b', startedAt: 'restart', reviewAttempts: [{
+      id: previous.id, reviewer: previous.reviewer!, stage: 'interrupted', error: '私有中断原因',
+      startedAt: previous.startedAt, finishedAt: 'stop',
+    }]}
+    const start = competitionSample(task, null, retry)!
+    const attempt = stage === 'reviewing' ? 1 : 2
+    assert.equal(start.watch.attempt, attempt)
+    const active = restoreBook(JSON.stringify(apply(old, start)))
+    assert.deepEqual(active, {active: [start.watch], items: []})
+    assert.equal(apply(active, first), active)
+    assert.equal(apply(active, interrupted), active)
+    const summary = {id: retry.id, taskId: task.id, stage, attempt}
+    assert.deepEqual(collaborationSample(active.active[0], summary), start)
+    for (const [finalStage, result] of [['passed', 'complete'], ['attention', 'attention'], ['cancelled', 'cancelled']] as const) {
+      const end: Sample = collaborationSample(active.active[0], {...summary, stage: finalStage, finishedAt: 'end'})!
+      const done = apply(active, end)
+      assert.deepEqual(done.active, [])
+      assert.equal(done.items.length, 1)
+      assert.equal(done.items[0].runId, retry.id)
+      assert.equal(done.items[0].result, result)
+      for (const late of [first, interrupted, start, end]) assert.equal(apply(done, late), done)
+      assert.doesNotMatch(JSON.stringify(done), /私有|reviewer|summary|Attempts/)
+    }
+  }
+})
 
 test('首次载入不补发历史通知，工作区就绪和准备阶段都不算完成', () => {
   const book = empty()

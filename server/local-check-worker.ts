@@ -6,12 +6,12 @@ import type { CheckInput } from './local-checks.ts'
 
 async function checkFiles(inputs: CheckInput[]) {
   const checks: LocalReport['checks'] = []
-  for (const {file, before, after} of inputs) {
+  for (const {file, before, after, skipPage} of inputs) {
     const add = (item: LocalCheck) => checks.push({...item, file})
     const old = before && Buffer.from(before)
     const current = after && Buffer.from(after)
     for (const item of fileChecks(file, old, current)) add(item)
-    if (!/\.html?$/i.test(file)) continue
+    if (skipPage || !/\.html?$/i.test(file)) continue
     const original = old?.toString('utf8') ?? ''
     const page = current?.toString('utf8') ?? ''
     const prior = jobPageSupport(original)

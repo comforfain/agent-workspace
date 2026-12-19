@@ -1,10 +1,10 @@
 dialog.notice-inbox {
   width: min(464px, calc(100% - 24px)); max-height: min(640px, calc(100dvh - 32px));
-  border: 1px solid #dbe5de; border-radius: 17px; background: #fff; padding: 0;
-  color: var(--ink); box-shadow: 0 22px 65px #122c2536;
+  border: 1px solid var(--line); border-radius: 17px; background: #fff; padding: 0;
+  color: var(--ink); box-shadow: 0 22px 65px #15244236;
 }
 .notice-inbox[open] { display: flex; flex-direction: column; }
-.notice-inbox::backdrop { background: #102e273f; }
+.notice-inbox::backdrop { background: #1524423f; }
 .inbox-heading, .inbox-line, .inbox-setting, .inbox-project, .inbox-view, .inbox-items button {
   display: flex; align-items: center;
 }
@@ -12,14 +12,14 @@ dialog.notice-inbox {
 .inbox-heading h2 { font-size: 17px; }
 .inbox-heading > span {
   min-width: 21px; padding: 2px 6px; text-align: center; border-radius: 20px;
-  color: var(--green); background: var(--soft); font-size: 12px; font-weight: 600;
+  color: var(--action); background: var(--soft); font-size: 12px; font-weight: 600;
 }
-.inbox-read { margin-left: auto; padding: 7px 5px; border-radius: 6px; font-size: 13px; color: var(--green); }
+.inbox-read { margin-left: auto; padding: 7px 5px; border-radius: 6px; font-size: 13px; color: var(--action); }
 .inbox-read:hover { background: var(--soft); }
 .inbox-heading h2 + .plain-icon { margin-left: auto; }
 .inbox-empty { display: grid; justify-items: center; padding: 36px 24px; gap: 7px; text-align: center; font-size: 15px; }
 .inbox-empty > span {
-  margin-bottom: 6px; display: grid; place-items: center; background: #ecf5ef; color: var(--green);
+  margin-bottom: 6px; display: grid; place-items: center; background: var(--soft); color: var(--action);
   width: 44px; height: 44px; border-radius: 15px;
 }
 .inbox-empty svg { width: 23px; height: 23px; }
@@ -29,8 +29,8 @@ dialog.notice-inbox {
 .inbox-items button {
   width: 100%; border-radius: 10px; gap: 16px; padding: 13px 14px; text-align: left;
 }
-.inbox-items button[data-unread] { background: #f2f8f4; }
-.inbox-items button:enabled:hover { background: #e7f1ea; }
+.inbox-items button[data-unread] { background: var(--paper); }
+.inbox-items button:enabled:hover { background: var(--soft); }
 .inbox-items button:disabled { opacity: 1; }
 .inbox-items button:disabled .inbox-view { opacity: .55; }
 .inbox-content { min-width: 0; display: grid; gap: 5px; flex: 1; }
@@ -39,24 +39,24 @@ dialog.notice-inbox {
   overflow: hidden; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.45;
 }
 .inbox-line { font-size: 12px; gap: 7px; flex-wrap: wrap; }
-.inbox-dot { width: 7px; height: 7px; color: var(--green); background: currentColor; border-radius: 50%; }
-.inbox-result { color: var(--green); font-weight: 600; }
+.inbox-dot { width: 7px; height: 7px; color: var(--action); background: currentColor; border-radius: 50%; }
+.inbox-result { color: var(--action); font-weight: 600; }
 .inbox-result[data-result="attention"] { color: #994a1e; }
 .inbox-result[data-result="cancelled"] { color: var(--muted); }
 .inbox-line time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .inbox-project { color: var(--muted); font-size: 12px; gap: 5px; min-width: 0; }
 .inbox-project span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inbox-project svg, .inbox-view svg { width: 15px; height: 15px; }
-.inbox-view { color: var(--green); font-size: 13px; gap: 4px; flex: none; }
+.inbox-view { color: var(--action); font-size: 13px; gap: 4px; flex: none; }
 .inbox-setting { gap: 20px; padding: 16px 20px; border-top: 1px solid var(--line); background: var(--paper); }
 .inbox-setting strong { font-size: 14px; }
 .inbox-setting p { font-size: 12px; color: var(--muted); margin-top: 5px; line-height: 1.55; }
 .inbox-setting button {
   display: flex; flex: none; align-items: center; width: 42px; height: 24px; border-radius: 16px;
-  padding: 3px; background: #718479;
+  padding: 3px; background: var(--icon);
 }
 .inbox-setting button::before { content: ''; width: 18px; height: 18px; border-radius: 50%; background: white; }
-.inbox-setting button[aria-checked=true] { justify-content: end; background: var(--green); }
+.inbox-setting button[aria-checked=true] { justify-content: end; background: var(--action); }
 @media (max-width: 400px) {
   .inbox-heading { padding: 10px 8px 10px 14px; gap: 5px; }
   .inbox-items button { padding: 12px 9px; gap: 8px; }

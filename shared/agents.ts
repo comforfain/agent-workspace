@@ -38,3 +38,11 @@ export interface AgentSelection {
   model?: string
   reasoningEffort?: string
 }
+
+export function supportsRole(agent: AgentInfo, mode: 'write' | 'readOnly'): boolean {
+  return agent.installed && agent.capabilities[mode] && agent.capabilities.cancellation
+}
+
+export function modelBlocked(agent: AgentInfo, model = agent.defaultModel?.model): boolean {
+  return !!model && !!agent.unavailableModels?.includes(model)
+}

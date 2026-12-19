@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import type { ProjectTrialTarget } from '../shared/project-trial.ts'
 import { readTarget } from './competition-diff.ts'
+import { appliedLink } from './applied-repair.ts'
 import { httpError } from './http-input.ts'
 import { mergeReceipt } from './merge-git.ts'
 import { checkPreviewText } from './preview-materials.ts'
+import { repairRequests } from './repair-requests.ts'
 import { resultFields, resultSource, resultTarget, type ResultOptions } from './result-merge.ts'
 import type { Scheduler } from './scheduler.ts'
 import { validateSeed } from './seed-pair.ts'
@@ -24,7 +26,7 @@ export function continuation(root: string, id: string): Link | undefined {
   const stat = lstatSync(name, {throwIfNoEntry: false})
   if (!stat) return
   try {
-    if (!stat.isFile() || stat.size > 2048) throw conflict()
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 2048) throw conflict()
     const link = JSON.parse(readFileSync(name, 'utf8')) as Link
     if (link.id !== id || !/^[ABC]$/.test(link.choice) || !/^[a-f0-9]{64}$/.test(link.evidence)) throw conflict()
     return {...link, target: resultTarget(link.target.taskId, link.target)}
@@ -34,7 +36,7 @@ export function continuation(root: string, id: string): Link | undefined {
 function resolveSource(options: ResultOptions, task: Task, target: ProjectTrialTarget) {
   const project = options.store.getProject(task.projectId)!.path
   const source = resultSource(options, task, project, target, 'merge')
-  return {...source, project, async read() {
+  return {...source, project, target, baseline:appliedLink(options.dataDir, task)?.repair.baseline, async read() {
     if (await mergeReceipt(project, task.id)) throw conflict()
     const actual = await readTarget(project)
     if (actual.branch !== source.identity.branch || actual.head !== task.baseCommit ||
@@ -60,33 +62,36 @@ export function resolveContinuation(options: ResultOptions, task: Task, hash: un
 
 export function registerContinuation(app: FastifyInstance, options: ResultOptions & {scheduler: Scheduler; onChange: () => void}) {
   const {store, scheduler, dataDir, desktopRoot} = options
+  const submit = repairRequests('continue', options, task => continuation(dataDir, task.id))
   app.post<{Params: {id: string}}>('/api/tasks/:id/continue', async (request, reply) => {
     const target = resultTarget(request.params.id, request.body)
     const body = request.body as Record<string, unknown>
-    if (body.confirm !== true || Object.keys(body).some(k => ![...resultFields, 'feedback', 'confirm'].includes(k)) ||
+    if (body.confirm !== true || Object.keys(request.query as object).length ||
+        Object.keys(body).some(k => ![...resultFields, 'feedback', 'confirm', 'requestId'].includes(k)) ||
         typeof body.feedback !== 'string' || !body.feedback.trim() || body.feedback.length > 2000) {
       throw httpError(400, '请用 1 到 2000 个字说说还想改哪里，再确认新建任务。')
     }
     const original = store.tasks.get(target.taskId)
     if (!original) throw httpError(404, '找不到原任务。')
-    const source = resolveSource(options, original, target)
-    const {choice, branch, resultEvidence} = source.identity
-    const note = original.handoffs.filter(h => h.target === 'both').at(-1)
-    const goal = [original.goal, note?.text, '在上一版的基础上接着改，保留其他功能。这次的要求是\n' + body.feedback.trim()]
-      .filter(Boolean).join('\n\n')
-    if (goal.length > 12000) throw httpError(400, '加上之前的要求后超过了 12000 字，请缩短这次的说明。')
-    checkPreviewText(goal, [dataDir, desktopRoot, source.project, ...source.paths])
-    const id = randomUUID()
-    const release = scheduler.acquire({taskId: original.id, runId: id, kind: 'preview', slots: 0, paths: [source.project, ...source.paths]})
-    try {
-      await source.read()
-      // 先独占写入引用，再创建待确认任务。失败时不会把它当作从零开始的普通任务。
-      writeFileSync(file(dataDir, id), JSON.stringify({id, target, choice, evidence: resultEvidence}),
-        {flag: 'wx', mode: 0o600, flush: true})
-      const title = '接着改 · ' + body.feedback.trim().replace(/\s+/g, ' ').slice(0, 60)
-      store.tasks.create(original.projectId, title, goal, original.acceptance, original.baseCommit, branch, id)
-      options.onChange()
-      return reply.code(201).send({id})
-    } finally { release() }
+    const feedback = body.feedback.trim()
+    return submit(reply, original.projectId, body.requestId, {target, feedback}, async save => {
+      const source = resolveSource(options, original, target)
+      const {choice, branch, resultEvidence} = source.identity
+      const note = original.handoffs.filter(h => h.target === 'both').at(-1)
+      const goal = [original.goal, note?.text, '在上一版的基础上接着改，保留其他功能。这次的要求是\n' + feedback]
+        .filter(Boolean).join('\n\n')
+      if (goal.length > 12000) throw httpError(400, '加上之前的要求后超过了 12000 字，请缩短这次的说明。')
+      checkPreviewText(goal, [dataDir, desktopRoot, source.project, ...source.paths])
+      const id = randomUUID()
+      const release = scheduler.acquire({taskId: original.id, runId: id, kind: 'preview', slots: 0, paths: [source.project, ...source.paths]})
+      try {
+        await source.read()
+        const link = {id, target, choice, evidence: resultEvidence}
+        // 先独占写入引用，再创建待确认任务。失败时不会把它当作从零开始的普通任务。
+        writeFileSync(file(dataDir, id), JSON.stringify(link), {flag: 'wx', mode: 0o600, flush: true})
+        const title = '接着改 · ' + feedback.replace(/\s+/g, ' ').slice(0, 60)
+        return save({id, title, goal, acceptance:original.acceptance, baseCommit:original.baseCommit, branch, link})
+      } finally { release() }
+    })
   })
 }

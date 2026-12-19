@@ -1,0 +1,18 @@
+.confirmation-impact {
+  display: grid; gap: 6px; padding: 12px 14px;
+  background: var(--soft); border: 1px solid var(--action-line); border-radius: 10px;
+  font-size: 13px; line-height: 1.65; color: var(--text);
+}
+.confirmation-impact > p { margin: 0; color: var(--text); }
+.confirmation-impact .impact-scope {
+  color: var(--ink); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.impact-removals {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px;
+  color: #853812; overflow-wrap: anywhere;
+}
+.impact-removals bdi {
+  background: white; padding: 1px 6px; border-radius: 5px;
+  font: 12px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap;
+}
+.merge-panel .confirmation-pending { margin: 0; color: var(--text); }

@@ -32,7 +32,8 @@ test('未预检不能启动任务，关闭检查不显示提示；检查完成�
 
 test('空目录、已有代码、待提交修改分别说明作用范围，确认按钮不会提交外层表单', () => {
   const empty = render({plan: {...plan, kind: 'empty', files: [], excluded: []}})
-  assert.match(empty, /从空文件夹开始.*本地 Git 版本记录.*不会上传文件.*不会调用模型.*确认并创建项目/)
+  assert.match(empty, /从空文件夹开始.*本地 Git 版本记录.*不会上传文件.*不会调用模型.*确认并保存初始版本/)
+  assert.doesNotMatch(empty, /确认并创建项目/)
   assert.doesNotMatch(empty, /<ul|已暂存|展开清单/)
   const initial = render({plan})
   assert.ok(initial.includes(project.path))

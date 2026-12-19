@@ -84,11 +84,15 @@ test('在准备期间停止，不允许迟到的文件启动容器。服务关�
   const files = Promise.withResolvers<Record<string,string>>()
   let started = false
   const trials = registerProjectTrial(app, () => files.promise, async () => { started = true })
+  assert.equal(trials.busy, false)
   const id = (await app.inject({method:'POST',url:endpoint,payload:input})).json().id
+  assert.equal(trials.busy, true)
   const stopping = trials.close()
+  assert.equal(trials.busy, true)
   assert.equal((await app.inject('/api/project-trial/'+id)).json().status, 'stopping')
   files.resolve({})
   await stopping
+  assert.equal(trials.busy, false)
   assert.equal(started,false)
   assert.equal((await app.inject('/api/project-trial/'+id)).json().status,'stopped')
   await app.close()

@@ -1,4 +1,4 @@
-import type {AgentSelection} from '../shared/agents.ts';
+import {modelBlocked, supportsRole, type AgentSelection} from '../shared/agents.ts';
 import type {AutomaticAssignments} from '../shared/automatic-plan.ts';
 import type {AutomaticStage, AutomaticStatus} from '../shared/automatic.ts';
 import {api, type Workspace} from './api.ts';
@@ -14,11 +14,11 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export function queueBinding(workspace: Directory, projectId: string, assignments: AutomaticAssignments) {
   const project = workspace.projects.find(item => item.id === projectId);
   const reviewer = workspace.agents.find(item => item.id === workspace.defaultAgentId);
-  if (!project?.path || !reviewer?.installed || !reviewer.capabilities.readOnly ||
-      !reviewer.capabilities.cancellation) return;
+  // 自动点评始终用默认模型，不能用 A 或 B 的手选型号替代。
+  if (!project?.path || !reviewer || !supportsRole(reviewer, 'readOnly') || modelBlocked(reviewer)) return;
   function writer(selection: AgentSelection) {
     const agent = workspace.agents.find(item => item.id === selection?.agentId);
-    if (!agent?.installed || !agent.capabilities.write || !agent.capabilities.cancellation) return;
+    if (!agent || !supportsRole(agent, 'write') || modelBlocked(agent, selection.model)) return;
     // 与 AgentRegistry.write 保持一致。显式选了型号时，不继承工作台默认的推理档位。
     if (selection.model === undefined && selection.reasoningEffort === undefined) {
       return [agent.id, agent.version, agent.defaultModel?.model, agent.defaultModel?.reasoningEffort];
@@ -51,7 +51,7 @@ export async function checkBinding(item: QueueItem, signal?: AbortSignal): Promi
   if (!item.binding || queueBinding(state, item.projectId, item.assignments) !== item.binding ||
       item.modelA !== label(item.assignments.A) || item.modelB !== label(item.assignments.B) ||
       item.reviewer !== label({agentId: state.defaultAgentId})) {
-    throw new QueueMismatch('项目、模型或引擎配置已变化，请核对后重新加入队列。');
+    throw new QueueMismatch('这项需求还没提交。项目或模型已不可用，或配置有变化，请核对后重新加入队列。');
   }
 }
 
@@ -59,6 +59,13 @@ export async function submitQueued(item: QueueItem): Promise<void> {
   if (!item.taskId || !uuid.test(item.taskId) || !uuid.test(item.id)) {
     throw new QueueRejected('缺少预期的任务编号，未启动。');
   }
+  await submitAutomatic(item, item.taskId);
+}
+
+type AutomaticInput = Pick<QueueItem, 'projectId' | 'id' | 'goal' | 'assignments' | 'repair' | 'pipeline'>;
+
+// 直接启动和队列使用同一份确认内容，只有本次请求对应的任务编号才算有效回执。
+export async function submitAutomatic(item: AutomaticInput, expected: string) {
   // 此处需区分明确拒绝与启动结果未知。断网、超时或无效回执不能当成未启动。
   const response = await fetch('/api/projects/' + encodeURIComponent(item.projectId) + '/automatic', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(60_000),
@@ -73,9 +80,21 @@ export async function submitQueued(item: QueueItem): Promise<void> {
     const reason = [data?.message, data?.error?.message, data?.error].find(value => typeof value === 'string' && value);
     throw new QueueRejected(reason || '工作台拒绝了启动请求，请检查项目和模型。');
   }
-  if (![200, 202].includes(response.status) || data?.taskId !== item.taskId) {
+  if (![200, 202].includes(response.status) || data?.taskId !== expected) {
     throw new Error('无法确认启动结果，请核对本次请求。');
   }
+}
+
+export async function lookupAutomatic(projectId: string, requestId: string, signal: AbortSignal): Promise<string | null> {
+  const expected = await expectedTaskId(projectId, requestId);
+  signal.throwIfAborted();
+  const response = await fetch('/api/projects/' + encodeURIComponent(projectId) + '/automatic-requests/' + requestId,
+    {cache: 'no-store', redirect: 'error', signal});
+  if (response.status !== 200) throw new Error('无法核对上次提交。');
+  const data = await response.json();
+  // 只有明确的空结果才允许再次确认启动。旧服务的 404 或错误编号都不能当成空结果。
+  if (data?.taskId !== expected && data?.taskId !== null) throw new Error('任务编号与上次提交不符。');
+  return data.taskId;
 }
 
 type TaskResult = {id: string; projectId: string; goal: string; automatic?: AutomaticStatus};

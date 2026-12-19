@@ -1,7 +1,7 @@
 .project-tests {
-  border: 1px solid #d8e2da;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fbfdf9;
+  background: var(--surface);
   color: var(--ink);
   padding: 12px 16px;
   margin: 14px 0;
@@ -9,22 +9,22 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.project-test-main { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-top: 1px solid #e1e9e2; padding-top: 9px; margin-top: 9px; }
-.project-test-main small { margin-left: 4px; color: #506657; font-weight: normal; }
+.project-test-main { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 9px; }
+.project-test-main small { margin-left: 4px; color: var(--muted); font-weight: normal; }
 .page-test-cases { display: inline-grid; grid-template-columns: auto auto; gap: 2px 18px; font-size: 13px; margin: 4px 0; vertical-align: middle; }
 .page-test-cases strong { color: #943c18; }
-.page-test-cases [data-outcome="pass"] { color: #246147; }
-.page-test-cases + time { color: #506657; vertical-align: middle; }
-.project-tests p { margin: 3px 0 0; font-size: 13px; color: #506657; }
+.page-test-cases [data-outcome="pass"] { color: var(--action); }
+.page-test-cases + time { color: var(--muted); vertical-align: middle; }
+.project-tests p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
 .project-tests button { border-radius: 8px; min-height: 36px; padding: 6px 14px; flex: none; }
 .project-tests .project-test-verdict { color: var(--ink); font-size: 14px; }
 .project-tests .project-test-counts { display: flex; gap: 14px; margin: 5px 0; font-variant-numeric: tabular-nums; }
-.project-test-counts span:first-child { color: #246147; font-weight: 600; }
+.project-test-counts span:first-child { color: var(--action); font-weight: 600; }
 .project-test-counts span[data-issue="true"] { color: #943c18; font-weight: 600; }
 .project-tests time { display: inline-block; margin-left: 8px; font-size: 12px; }
-.project-test-permission { margin-top: 10px; border-top: 1px solid #d8e2da; padding-top: 10px; }
+.project-test-permission { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
 .project-test-permission .result-buttons { margin-top: 10px; }
-.supplemented-files { font-size: 13px; color: #506657; }
+.supplemented-files { font-size: 13px; color: var(--muted); }
 .supplemented-files summary { cursor: pointer; }
 .supplemented-files summary:hover { text-decoration: underline; }
 .supplemented-files code { display: block; padding: 0 16px 6px; overflow-wrap: anywhere; }

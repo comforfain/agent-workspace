@@ -1,11 +1,12 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import type {Competition} from '../server/competition-store';
+import type {PairRun} from '../shared/pair';
 import {api} from './api';
 import {showDesktopNotice} from './desktop-notices';
 import {queueSummary, type QueueState} from './task-queue';
 import {
-  automaticSample, competitionSample, manualSample, markRead, observe, restoreBook, sameRun,
-  type NoticeBook, type NoticeTask, type Sample, type TaskNotice, type TaskWatch,
+  automaticSample, collaborationSample, competitionSample, manualSample, markRead, observe, restoreBook, sameRun,
+  type NoticeBook, type NoticeTask, type PairSummary, type Sample, type TaskNotice, type TaskWatch,
 } from './task-notices';
 
 const storageKey = 'agent-workspace.task-notices.v1';
@@ -43,10 +44,12 @@ export function useViewedTask(task: NoticeTask | null) {
   }, [monitor, task]);
 }
 
-export function useManualTracking(task: NoticeTask, record?: Competition | null) {
+type ManualResult = {competition?: Competition | null; pair?: PairRun | null};
+
+export function useManualTracking(task: NoticeTask, record?: ManualResult | null) {
   const monitor = useContext(TaskMonitor);
-  const sample = useCallback((value?: Competition | null) => {
-    if (value) monitor?.sample(competitionSample(task, value));
+  const sample = useCallback((value?: ManualResult | null) => {
+    if (value) monitor?.sample(competitionSample(task, value.competition, value.pair));
   }, [monitor, task]);
   useEffect(() => { sample(record); }, [record, sample]);
   return sample;
@@ -146,6 +149,10 @@ export function useTaskNotices(queued: (taskId: string) => boolean) {
           const task = await api<NoticeTask>(path, undefined, controller.signal);
           if (task.id !== watch.taskId || task.projectId !== watch.projectId) return;
           value = automaticSample(task);
+        } else if (watch.kind === 'collaboration') {
+          const {pair} = await api<{pair: PairSummary | null}>(path + '/pair?summary=1', undefined, controller.signal);
+          value = collaborationSample(watch, pair);
+          if (pair && (!value || pair.attempt < (watch.attempt ?? 0))) return;
         } else {
           const response = await api<{competition: Competition | null}>(path + '/competition', undefined, controller.signal);
           value = manualSample(watch, response.competition);

@@ -145,8 +145,10 @@ test('超时和停止服务都会中断执行并等到清理完成', async t => 
       signal.addEventListener('abort',() => {cleaned = true; reject(Error('LOCAL_TOKEN'))},{once:true})
     }), closing ? 3000 : 40)
     assert.equal((await start(await read())).statusCode,202)
+    assert.equal(jobs.busy,true)
     if (closing) await jobs.close()
     assert.equal((await finish()).status,'error')
+    assert.equal(jobs.busy,false)
     assert.equal(cleaned,true)
   }
 })

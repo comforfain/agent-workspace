@@ -9,7 +9,7 @@
 }
 .interaction-results summary { cursor: pointer; list-style: none; }
 .interaction-results summary::-webkit-details-marker { display: none; }
-.interaction-toggle { color: var(--green); }
+.interaction-toggle { color: var(--action); }
 .interaction-results summary:hover .interaction-toggle { text-decoration: underline; }
 .interaction-toggle::after {
   content: "";
@@ -28,4 +28,4 @@
 .repair-summary { margin: 10px 0; padding: 9px 12px; background: #ffffffb3; border-radius: 8px; }
 .repair-summary p { display: flex; gap: 2px 12px; flex-wrap: wrap; line-height: 1.6; font-size: 13px; margin: 0; }
 .repair-summary p + p { margin-top: 5px; }
-.repair-summary strong { color: var(--green); }
+.repair-summary strong { color: var(--action); }

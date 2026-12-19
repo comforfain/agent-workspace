@@ -1,6 +1,6 @@
-.runtime-entry { --runtime-accent: #195742; --runtime-tint: #dfede6; }
+.runtime-entry { --runtime-accent: var(--action); --runtime-tint: var(--soft); }
 .runtime-entry[data-state="probe"] { --runtime-accent: #816026; --runtime-tint: #f3ebdb; }
-.runtime-entry[data-state="missing"] { --runtime-accent: #616e69; --runtime-tint: #e6ebe8; }
+.runtime-entry[data-state="missing"] { --runtime-accent: var(--muted); --runtime-tint: var(--hover); }
 .runtime-entry + .runtime-entry { margin-top: 3px; }
 .runtime-entry > .runtime-line {
   display: grid;
@@ -12,11 +12,11 @@
   border-radius: 9px;
   list-style: none;
   cursor: pointer;
-  color: #143f35;
+  color: var(--navy);
   line-height: 1.45;
 }
 .runtime-line::-webkit-details-marker { display: none; }
-.runtime-line:hover, .runtime-entry[open] > .runtime-line { background: #e9f0ec; }
+.runtime-line:hover, .runtime-entry[open] > .runtime-line { background: var(--hover); }
 .runtime-line:focus-visible { outline-offset: -2px; }
 .runtime-entry[data-state="active"] .runtime-symbol { grid-row: 1 / 3; }
 .runtime-symbol {
@@ -30,23 +30,23 @@
 }
 .runtime-line strong { font-size: 13px; font-weight: 630; overflow-wrap: anywhere; }
 .runtime-state { font-size: 12px; color: var(--runtime-accent); white-space: nowrap; }
-.runtime-chevron { color: #687f76; }
+.runtime-chevron { color: var(--muted); }
 .runtime-entry[open] .runtime-chevron { transform: rotate(90deg); }
-.runtime-model { grid-column: 2 / -1; font-size: 12px; color: #516b61; overflow-wrap: anywhere; }
+.runtime-model { grid-column: 2 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .runtime-info {
   display: grid;
   gap: 8px;
   margin: 6px 7px 12px 20px;
   padding: 3px 1px 3px 13px;
-  border-left: 1px solid #cfddd6;
-  color: #50685f;
+  border-left: 1px solid var(--line-strong);
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.runtime-info code { color: #294a3f; font: 12px/1.65 ui-monospace, Consolas, monospace; }
-.runtime-info h3 { font-size: inherit; font-weight: 600; color: #26473c; }
+.runtime-info code { color: var(--text); font: 12px/1.65 ui-monospace, Consolas, monospace; }
+.runtime-info h3 { font-size: inherit; font-weight: 600; color: var(--text); }
 .runtime-catalog ul { list-style: none; padding: 0; margin: 3px 0 5px; }
-.runtime-info dl { border-top: 1px solid #d8e3dc; padding-top: 7px; margin: 0; }
+.runtime-info dl { border-top: 1px solid var(--line); padding-top: 7px; margin: 0; }
 .runtime-info dl div, .runtime-version { display: flex; justify-content: space-between; gap: 8px; }
 .runtime-info dd { margin: 0; }

@@ -110,7 +110,7 @@ export function ReviewForm({run, competition, busy, disabled, error, onChoose, c
     <div className="task-actions">
       {suggestion && !choice ? <button className="primary" type="button" disabled={busy || disabled}
         onClick={() => onChoose(suggestion.slot)}>采纳 AI 建议，保存方案 {suggestion.slot}</button>
-      : <button className="primary" disabled={!ready}>{busy ? '正在保存…' : saved && !changed ? '已保存' :
+      : <button className={saved && !changed ? 'secondary' : 'primary'} disabled={!ready}>{busy ? '正在保存…' : saved && !changed ? '已保存' :
         selected ? '保存选择并查看改动' : '保存选择'}</button>}
       <span className="quiet">{matches ? '可以在下方预览，确认后才会写入项目。' : '只保存选择，项目文件不会改变。'}</span>
     </div>

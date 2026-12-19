@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PreviewSource } from '../shared/preview';
 import { useComponentPreviews, type ComponentView } from './component-preview';
 import type { PickActions } from './pick-events';
@@ -50,7 +50,7 @@ export function PickDialog({name, choose, cancel, children}: {
       <p><b>{name}</b> · 点击要改的地方，回到输入框说明要求。</p>
       {warning && <p className="warning" role="alert">{warning}</p>}
     </div>
-    {children({name, picker: {choose, cancel, warn}})}
+    <Fragment key={name}>{children({name, picker: {choose, cancel, warn}})}</Fragment>
     <p className="pick-hint">这里显示初始页面，点选不会触发网页操作。</p>
   </dialog>;
 }

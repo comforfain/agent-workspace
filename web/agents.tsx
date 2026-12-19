@@ -1,10 +1,11 @@
 import { createContext, useContext, useState } from 'react';
-import type { AgentInfo, AgentSelection } from '../shared/agents';
+import { modelBlocked, supportsRole, type AgentInfo, type AgentSelection } from '../shared/agents';
 import type { Workspace } from './api';
+import type { PairRun } from '../shared/pair';
 import { configuredModel } from './agent-label';
 export { configuredModel, modelLabel } from './agent-label';
 
-export const AgentContext = createContext<Pick<Workspace, 'agents' | 'defaultAgentId'> | null>(null);
+export const AgentContext = createContext<Pick<Workspace, 'agents' | 'defaultAgentId' | 'canCheckResult' | 'canSummarizeResult' | 'canStartSolo' | 'canOpenFolder'> | null>(null);
 
 export function useDefaultAgent() {
   const directory = useContext(AgentContext);
@@ -16,25 +17,39 @@ export function executionAgentId(execution: {id: string; agentId?: string}) {
   return execution.agentId ?? 'codex';
 }
 
-export function selectableAgent(agent: AgentInfo, denied: readonly {agentId:string; model:string | null}[] = []) {
+export type DeniedModel = {agentId: string; model: string | null};
+
+export function selectableAgent(agent: AgentInfo, denied: readonly DeniedModel[] = []) {
   const blocked = new Set(agent.unavailableModels);
   for (const item of denied) if (agent.id === item.agentId && item.model) blocked.add(item.model);
   if (!blocked.size) return agent;
   return {...agent, models: agent.models.filter(item => !blocked.has(item.model)), unavailableModels: [...blocked]};
 }
 
+// 仅沿用当前目录里仍可用的选择。原来的思考档位也需要重新核对。
+export function previousChoice(agent: AgentInfo, previous: PairRun['reviewer']): AgentSelection {
+  const agentId = agent.id;
+  const option = previous?.agentId === agentId && agent.models.find(item => item.model === previous.model);
+  if (option) {
+    const effort = previous.reasoningEffort;
+    return effort && option.efforts.includes(effort)
+      ? {agentId, model: option.model, reasoningEffort: effort} : {agentId, model: option.model};
+  }
+  return modelBlocked(agent) && agent.models.length ? {agentId, model: agent.models[0].model} : {agentId};
+}
+
 export function useAssignment(preset?: AgentSelection, mode: 'write' | 'readOnly' = 'write',
-  denied?: readonly {agentId:string; model:string | null}[]) {
+  denied?: readonly DeniedModel[]) {
   const directory = useContext(AgentContext);
   const available = (directory?.agents ?? []).map(item => selectableAgent(item, denied));
   const agents = mode === 'readOnly' ? available.filter(item => item.id === directory?.defaultAgentId) : available;
   const [value, change] = useState<AgentSelection>(() => preset ?? {agentId: directory?.defaultAgentId ?? ''});
   const agent = agents.find(item => item.id === value.agentId);
   const model = agent?.models.find(item => item.model === value.model);
-  const canRun = !!agent?.installed && agent.capabilities[mode] && agent.capabilities.cancellation;
-  const defaultBlocked = !!agent?.defaultModel && !!agent.unavailableModels?.includes(agent.defaultModel.model);
-  const allowed = canRun && (value.model ? !!model : !defaultBlocked)
-    && (!value.reasoningEffort || !!model?.efforts.includes(value.reasoningEffort));
+  const canRun = !!agent && supportsRole(agent, mode);
+  const defaultBlocked = !!agent && modelBlocked(agent);
+  const allowed = canRun && (value.model === undefined ? !defaultBlocked : !!model)
+    && (value.reasoningEffort === undefined || !!model?.efforts.includes(value.reasoningEffort));
   return {agents, agent, model, value, change, allowed, canRun, mode, defaultBlocked};
 }
 
@@ -49,7 +64,7 @@ export function AgentPicker({slot, selection, busy, label = '方案 ' + slot}: {
     <label>执行引擎<select aria-label={`${label} 执行引擎`} value={value.agentId} disabled={review}
       onChange={e => change({agentId: e.target.value})}>
       {!agent && <option value={value.agentId} disabled>未找到引擎</option>}
-      {agents.map(item => <option key={item.id} value={item.id} disabled={!item.installed || !item.capabilities[mode] || !item.capabilities.cancellation}>
+      {agents.map(item => <option key={item.id} value={item.id} disabled={!supportsRole(item, mode)}>
         {item.name}{!item.installed ? ' · 未安装' : !item.capabilities[mode] ? (review ? ' · 不支持只读' : ' · 不支持写入') : !item.capabilities.cancellation ? ' · 无法停止' : ''}
       </option>)}
     </select></label>
@@ -62,6 +77,8 @@ export function AgentPicker({slot, selection, busy, label = '方案 ' + slot}: {
     <label>推理档位<select aria-label={`${label} 推理档位`} value={value.reasoningEffort ?? ''} disabled={!canRun || !model?.efforts.length && !value.reasoningEffort}
       onChange={e => change({agentId: value.agentId, model: value.model, reasoningEffort: e.target.value || undefined})}>
       <option value="">{!value.model && agent?.defaultModel?.reasoningEffort ? agent.defaultModel.reasoningEffort : 'CLI 默认'}</option>
+      {value.reasoningEffort && !model?.efforts.includes(value.reasoningEffort) &&
+        <option value={value.reasoningEffort} disabled>{value.reasoningEffort} · 已不可用</option>}
       {model?.efforts.map(item => <option key={item}>{item}</option>)}
     </select></label>
     {defaultBlocked && !value.model ? <p className="warning" role="alert">{agent?.models.length
@@ -72,5 +89,5 @@ export function AgentPicker({slot, selection, busy, label = '方案 ' + slot}: {
 }
 
 export function ModelHint() {
-  return <p className="quiet">可选模型来自本机缓存，实际权限以账号为准。手动选择模型后可另选推理档位，留空沿用 CLI 默认值。</p>;
+  return <p className="quiet">列表来自这台电脑，能否使用还要看账号权限。选定模型后可以调整推理档位，拿不准就保留默认值。</p>;
 }

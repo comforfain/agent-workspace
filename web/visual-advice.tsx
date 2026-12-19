@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Competition } from '../server/competition-store';
-import type { Advice, AdviceResponse } from '../shared/advice';
+import type { Advice } from '../shared/advice';
 import type { PreviewReviews } from '../shared/preview';
 import { visualSizes, type Recommendation, type RecommendationPreview, type VisualPreview, type VisualSize } from '../shared/visual';
 import { api } from './api';
+import { requestWebReview } from './web-review-request';
 import { configuredModel, useDefaultAgent } from './agents';
 import { WebAdviceDetails } from './decision';
 import { action, observations } from './interaction-results';
@@ -184,13 +185,12 @@ function VisualReview(props: Props & {model: string}) {
     onBusy(true);
     // 进入发送阶段就释放页面持有的凭证，失败或停止后必须重新核对图片和材料。
     setStage({kind: preview ? 'asking' : 'preparing'});
-    const endpoint = '/tasks/' + encodeURIComponent(competition.taskId) + (recommend ? '/preview/recommendation/' : '/preview/visual/');
     const target = {competitionId: competition.id, expectedVersion: version};
     try {
       if (preview) {
         const confirmed = {...target, token: preview.token, confirmImages: true};
         if (props.recommend) {
-          const {recommendation} = await api<{recommendation: Recommendation}>(endpoint + 'advice',
+          const {recommendation} = await requestWebReview(competition.taskId, 'recommendation',
             {...confirmed, confirmCode: true}, controller.signal);
           if (!matchesRecommendation(recommendation, version) || recommendation.size !== preview.size) {
             throw new Error('综合推荐与当前版本或截图尺寸不符，请重新核对。');
@@ -198,7 +198,7 @@ function VisualReview(props: Props & {model: string}) {
           controller.signal.throwIfAborted();
           props.onAdvice(recommendation);
         } else {
-          const {advice} = await api<AdviceResponse>(endpoint + 'advice', confirmed, controller.signal);
+          const {advice} = await requestWebReview(competition.taskId, 'visual', confirmed, controller.signal);
           if (advice.runId !== version || (advice.choice !== null && !['A', 'B'].includes(advice.choice))) {
             throw new Error('视觉建议与当前版本不符，请重新准备截图。');
           }
@@ -207,6 +207,7 @@ function VisualReview(props: Props & {model: string}) {
         }
         setStage({kind: 'complete'});
       } else {
+        const endpoint = '/tasks/' + encodeURIComponent(competition.taskId) + (recommend ? '/preview/recommendation/' : '/preview/visual/');
         const next = await api<VisualPreview | RecommendationPreview>(endpoint + 'prepare', {...target, size: 'desktop'}, controller.signal);
         const valid = recommend ? next && 'materials' in next && matchesRecommendationPreview(next, version)
           : matchesVisualPreview(next, version);

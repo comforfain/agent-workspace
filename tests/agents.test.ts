@@ -29,8 +29,9 @@ test('账号明确拒绝后，旧选择、默认值、审查和之前绑定的�
   assert.deepEqual(agents.list()[0].models.map(m => m.model),['other'])
   assert.deepEqual(agents.list()[0].unavailableModels,[model])
   for (const run of [() => agents.write(choice), () => agents.chat(null), () => agents.start(original,write),
-    () => agents.write(undefined), () => agents.review(choice)]) assert.throws(run,{statusCode:409})
+    () => agents.write(undefined), () => agents.review(choice), () => agents.chat('prior',choice)]) assert.throws(run,{statusCode:409})
   assert.equal(agents.write({agentId:'codex',model:'other'}).model,'other')
+  assert.equal(agents.chat('prior',{agentId:'codex',model:'other'}).model,'other')
   assert.equal(calls,1)
 })
 
@@ -91,6 +92,7 @@ test('不同适配器独立分派并保留取消句柄，禁止跨引擎续接�
   const second = fixture('second')
   const registry = new AgentRegistry('first', [first, second])
   const pair = registry.assignments(['A','B'], { A: { agentId: 'first' }, B: { agentId: 'second' } })
+  assert.throws(() => registry.chat('prior', {agentId: 'second'}), { statusCode: 409 })
   assert.throws(() => registry.start(pair.get('B')!, chat), { statusCode: 409 })
   const handles = [...pair.values()].map(binding => registry.start(binding, write))
   assert.deepEqual(calls, ['first/write/first-base', 'second/write/second-base'])
@@ -108,6 +110,7 @@ test('缺少续接能力时允许新会话，旧线程不能静默改为新会�
   const registry = new AgentRegistry(info.id, [{ info, start: () => assert.fail('不应创建新线程') }])
   assert.equal(registry.chat(null).agentId, 'codex')
   assert.throws(() => registry.chat('prior'), { statusCode: 409 })
+  assert.throws(() => registry.chat('prior', {agentId: info.id}), { statusCode: 409 })
   assert.throws(() => registry.start(registry.chat(null), chat), { statusCode: 409 })
 })
 

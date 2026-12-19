@@ -1,7 +1,7 @@
 .project-ready, .project-ready-status {
   grid-column: 1 / -1;
   min-width: 0;
-  color: #285946;
+  color: var(--action-hover);
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -14,16 +14,16 @@
 .project-ready {
   container: project-ready / inline-size;
   padding: 15px 17px;
-  border: 1px solid #caddd3;
+  border: 1px solid var(--line-strong);
   border-radius: 13px;
-  background: #f4f9f6;
-  color: #274438;
+  background: var(--paper);
+  color: var(--text);
 }
 .project-ready[data-blocked="true"] { border-color: #edd8ba; background: #fff9f0; color: #784617; }
 .project-ready > strong { font-size: 15px; }
 .project-ready .project-ready-path {
   margin: 4px 0 8px;
-  color: #5a655f;
+  color: var(--muted);
   font-size: 12px;
   white-space: pre-wrap;
 }
@@ -51,15 +51,15 @@
   list-style: none;
   white-space: pre-wrap;
 }
-.project-ready li + li { border-top: 1px solid #e9eeea; margin-top: 4px; padding-top: 4px; }
+.project-ready li + li { border-top: 1px solid var(--hover); margin-top: 4px; padding-top: 4px; }
 .project-ready-deleted { color: #934011; }
 .project-ready li .project-ready-deleted { margin-right: 8px; font-weight: 600; }
 .project-ready-scope { margin-top: 8px; }
 .project-ready-actions { margin-top: 12px; flex-wrap: wrap; }
 .project-ready-actions button { padding: 8px 12px; font-weight: 600; border-radius: 8px; color: inherit; }
 .project-ready-actions button:enabled:hover { text-decoration: underline; }
-.project-ready-actions .project-ready-confirm { color: #fff; background: #17624d; }
-.project-ready-actions .project-ready-confirm:enabled:hover { background: #114e3d; text-decoration: none; }
+.project-ready-actions .project-ready-confirm { color: #fff; background: var(--action); }
+.project-ready-actions .project-ready-confirm:enabled:hover { background: var(--action-hover); text-decoration: none; }
 .test-coverage {
   display: flex;
   grid-column: 1 / -1;

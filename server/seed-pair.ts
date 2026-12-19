@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {constants, type BigIntStats} from 'node:fs'
-import {lstat, mkdir, open, realpath} from 'node:fs/promises'
+import {lstat, mkdir, open, realpath, unlink} from 'node:fs/promises'
 import {isAbsolute, join, relative} from 'node:path'
 import {promisify} from 'node:util'
 import {baseFiles, captureSnapshot, gitObject, readRegular, snapshotHash, snapshotLimits, type CandidateSnapshot} from './competition-diff.ts'
@@ -17,6 +17,10 @@ const damaged = () => conflict('这一版的文件和记录对不上，请重新
 const special = () => conflict('这一版包含特殊文件或需要更改文件权限，暂时不能接着改。')
 
 export function validateSeed(snapshot: CandidateSnapshot): void {
+  validateFiles(snapshot,false)
+}
+
+function validateFiles(snapshot: CandidateSnapshot, restoring:boolean): void {
   if (!snapshot?.files?.length || !Array.isArray(snapshot.files)) throw conflict('这一版没有可复制的改动。')
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(snapshot.baseCommit)) throw damaged()
   if (snapshot.files.length > snapshotLimits.files) throw conflict('这一版超过 100 个改动文件，请缩小范围后再试。')
@@ -26,13 +30,15 @@ export function validateSeed(snapshot: CandidateSnapshot): void {
   for (const file of snapshot.files) {
     if (!file || typeof file.path !== 'string' || file.path.length > 1024 || file.path <= previous) throw damaged()
     previous = file.path
-    if (file.status === 'deleted') throw conflict('这一版需要删除文件，暂时不能接着改。原文件会保留。')
-    if (!['modified', 'added'].includes(file.status) || !Buffer.isBuffer(file.content) ||
-      (file.mode !== '100644' && !(file.mode === '100755' && file.status === 'modified'))) throw special()
-    if (file.content.length > Math.min(remaining, snapshotLimits.fileBytes)) {
+    if (file.status === 'deleted' && !restoring) throw conflict('这一版需要删除文件，暂时不能接着改。原文件会保留。')
+    if (file.status === 'deleted' ? file.content !== null || file.hash !== null :
+      !['modified', 'added'].includes(file.status) || !Buffer.isBuffer(file.content)) throw damaged()
+    if (file.mode !== '100644' && !(file.mode === '100755' && file.status !== 'added')) throw special()
+    const length = file.content?.length ?? 0
+    if (length > Math.min(remaining, snapshotLimits.fileBytes)) {
       throw conflict('文件太大了。单个文件最多 4 MB，所有改动加起来最多 16 MB。')
     }
-    remaining -= file.content.length
+    remaining -= length
     const parts = file.path.split('/')
     if (parts.some(p => /^\.git(?:attributes|modules|ignore)$/i.test(p))) {
       throw conflict('这一版改动了 Git 的文件管理规则，暂时不能自动复制。')
@@ -45,10 +51,10 @@ export function validateSeed(snapshot: CandidateSnapshot): void {
       if (directories.has(key) && directories.get(key) !== dir) throw unsafe()
       directories.set(key, dir)
     }
-    if (excludeProjectPath(file.path) || sensitiveContents(file.content)) {
+    if (excludeProjectPath(file.path) || (file.content && sensitiveContents(file.content))) {
       throw conflict('这一版含有不宜复制的本地文件或密钥，请先检查改动。')
     }
-    if (createHash('sha256').update(file.content).digest('hex') !== file.hash) throw damaged()
+    if (file.content && createHash('sha256').update(file.content).digest('hex') !== file.hash) throw damaged()
   }
   try { checkPaths(snapshot.files) } catch { throw unsafe() }
   if (snapshotHash(snapshot.baseCommit, snapshot.files) !== snapshot.hash) throw damaged()
@@ -106,19 +112,47 @@ async function checkFile(path: string, expected?: BigIntStats) {
 export async function seedPair(project: string, plan: WorktreePlan, baseCommit: string, snapshot: CandidateSnapshot): Promise<void> {
   validateSeed(snapshot)
   if (baseCommit !== snapshot.baseCommit || !isAbsolute(plan.path) || !plan.branch.endsWith('/A')) throw changed()
-  // 调用方传入的是刚为新任务准备的 A。先固定字节，防止异步检查期间传入的 Buffer 被修改。
-  const files = snapshot.files.map(file => ({...file, content: Buffer.from(file.content!)}))
+  await writeFreshCopy(project,plan,snapshot,false)
+}
+
+// 先对照提交检查路径和权限。不可重放的归档仍可下载，避免重建到一半才发现版本不匹配。
+export async function validateReplay(project:string, snapshot:CandidateSnapshot) {
+  validateFiles(snapshot,true)
+  const originals = await baseFiles(project,snapshot.baseCommit,snapshot.files.map(file=>file.path))
+  let remaining = snapshotLimits.totalBytes
+  for (const file of snapshot.files) {
+    const original = originals.get(file.path)
+    if (file.status === 'added' ? !!original : !original) throw damaged()
+    if (!original) continue
+    if (original.mode !== file.mode) throw special()
+    if (original.size > Math.min(remaining,snapshotLimits.fileBytes)) throw conflict('起始文件太大，请下载归档后手动核对。')
+    remaining -= original.size
+  }
+}
+
+// 仅用于刚刚由重建流程独占创建的工作树。原项目可能已前进，仍按该任务固定的版本核对。
+export async function replayFreshCopy(project:string, plan:WorktreePlan, snapshot:CandidateSnapshot) {
+  validateFiles(snapshot,true)
+  if (!isAbsolute(plan.path) || !/^agent-workspace\/[0-9a-f-]{36}\/(?:A|B|C|web)$/.test(plan.branch)) throw unsafe()
+  await writeFreshCopy(project,plan,snapshot,true)
+}
+
+async function writeFreshCopy(project:string, plan:WorktreePlan, snapshot:CandidateSnapshot, restoring:boolean) {
+  const baseCommit = snapshot.baseCommit
+  const files = snapshot.files.map(file => ({...file, content: file.content && Buffer.from(file.content)}))
   const expected = snapshot.hash
   const target = {...plan}
-  const [clean, base] = await Promise.all([captureSnapshot(project, target, baseCommit), inspectBase(project)])
+  const [clean, base] = await Promise.all([captureSnapshot(project, target, baseCommit), restoring ? baseCommit : inspectBase(project)])
     .catch(() => { throw changed() })
   if (base !== baseCommit || clean.files.length) throw conflict('项目版本变了，或者新副本里已经有改动。为避免覆盖，已停止复制。')
   const root = await realpath(target.path)
   if (relative(target.path, root)) throw unsafe()
   const names = files.map(file => file.path)
+  // 已跟踪的文件即使后来匹配了忽略规则，也仍然属于任务基准。只检查新增路径。
+  const newPaths = files.filter(file=>file.status === 'added').map(file=>file.path)
   const [originals, ignored, leftovers] = await Promise.all([
     baseFiles(root, baseCommit, names),
-    git(root, ['check-ignore', '--no-index', '-z', '--stdin'], [], {input:names.join('\0') + '\0', allowNoMatch:true}),
+    newPaths.length ? git(root, ['check-ignore', '--no-index', '-z', '--stdin'], [], {input:newPaths.join('\0') + '\0', allowNoMatch:true}) : '',
     gitObject(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']),
   ]).catch(() => { throw unsafe() })
   if (ignored || leftovers.length) throw conflict('新副本里有被忽略的文件，或这版改动会被忽略。为避免覆盖，已停止复制。')
@@ -137,19 +171,19 @@ export async function seedPair(project: string, plan: WorktreePlan, baseCommit: 
       if (!parents.has(parent)) parents.set(parent, await existing(parent) && await checkParent(parent, root))
     }
     const path = join(root, file.path)
-    if (file.status === 'modified') originalsOnDisk.set(path, await checkFile(path))
+    if (file.status !== 'added') originalsOnDisk.set(path, await checkFile(path))
     else if (await existing(path)) throw unsafe()
   }
   await checkWindows([...Array.from(parents.keys()).filter(path => parents.get(path)), ...originalsOnDisk.keys()])
   let remaining = snapshotLimits.totalBytes
   for (const file of files) {
-    if (file.status !== 'modified') continue
+    if (file.status === 'added') continue
     const absolute = join(root, file.path)
     const {dev, ino, mode, size} = originalsOnDisk.get(absolute)!
     const data = await readRegular({absolute, dev, ino, mode, size:Number(size), kind:'regular'},
       Math.min(remaining, snapshotLimits.fileBytes)).catch(() => { throw changed() })
     if (!data) throw conflict('原文件太大，暂时不能安全地复制这一版。')
-    if (!sameBase(data, originals.get(file.path)!.oid) || data.equals(file.content)) throw changed()
+    if (!sameBase(data, originals.get(file.path)!.oid) || (file.content && data.equals(file.content))) throw changed()
     remaining -= data.length
   }
   try {
@@ -165,6 +199,12 @@ export async function seedPair(project: string, plan: WorktreePlan, baseCommit: 
       const path = join(root, file.path)
       const before = originalsOnDisk.get(path)
       if (before) await checkFile(path, before)
+      if (file.content === null) {
+        // 删除清单只适用于新建副本中的基准文件，身份或字节变化会在写入前拦截。
+        if (!restoring || !before || file.status !== 'deleted') throw damaged()
+        await unlink(path)
+        continue
+      }
       const flags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
       const handle = await open(path, before ? flags : flags | constants.O_CREAT | constants.O_EXCL)
       try {

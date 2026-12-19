@@ -1,0 +1,13 @@
+.workspace-bar .workspace-exit { color: var(--muted); white-space: nowrap; }
+.workspace-bar .workspace-exit:hover:enabled { color: #934426; background: #fff4eb; border-color: #ecdacd; }
+@container conversation (max-width: 855px) {
+  .workspace-exit > span { display: none; }
+}
+.exit-dialog #exit-detail, .exited-workspace p { font-size: 14px; color: var(--muted); line-height: 1.75; }
+.exit-dialog #exit-detail p + p { margin-top: 10px; }
+.exited-workspace { width: min(440px, 90vw); margin: 0 auto; padding: 17vh 0 40px; text-align: center; }
+.exited-workspace h1 { margin: 16px 0 8px; font-size: 24px; }
+.exited-workspace details { margin-top: 20px; text-align: left; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.exited-workspace summary { color: var(--action); cursor: pointer; font-weight: 600; font-size: 14px; }
+.exited-workspace details p { margin: 10px 0 0; }
+.exited-workspace textarea { display: block; width: 100%; margin-top: 10px; font-size: 14px; padding: 8px; resize: vertical; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }

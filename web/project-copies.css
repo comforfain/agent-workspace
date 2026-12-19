@@ -1,0 +1,65 @@
+.manager-panel-heading, .manager-views, .copy-overview, .copy-overview > div:last-child,
+.copy-task header, .copy-task header button, .copy-meta > div, .copy-filters, .copy-pending > div {
+  display: flex; align-items: center; gap: 8px;
+}
+.manager-panel-heading, .copy-overview, .copy-task header, .copy-pending > div { justify-content: space-between; }
+.manager-panel-heading, .copy-overview { flex-wrap: wrap; }
+.manager-panel-heading h3 { min-width: 0; }
+.manager-panel-heading h3 .glyph, .copy-retain .glyph { flex: none; }
+.manager-views { padding: 3px; border-radius: 9px; background: #edf1f7; gap: 2px; }
+.manager-views button, .copy-filters button, .copy-meta button, .copy-overview button,
+.copy-task header button, .copy-pending button {
+  color: var(--action); font-size: 13px; padding: 6px 9px; border-radius: 6px; white-space: nowrap;
+}
+.manager-views button { color: var(--muted); }
+.manager-views [aria-pressed=true] {
+  color: var(--action); background: white; box-shadow: 0 1px 4px #1524421c; font-weight: 600;
+}
+.project-copies { margin-top: 18px; }
+.copy-overview { padding: 13px 15px; background: var(--surface); border-radius: 10px; }
+.copy-overview span { font-size: 13px; color: var(--muted); }
+.copy-overview strong { display: flex; gap: 8px; align-items: baseline; font-size: 19px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.copy-overview .primary { color: white; padding: 9px 12px; }
+.copy-overview button:not(.primary):enabled:hover, .copy-meta button:enabled:hover,
+.copy-task header button:hover, .copy-pending button:hover, .copy-filters button:hover, .copy-filters [aria-pressed=true] { background: var(--soft); }
+.copy-filters { margin-top: 10px; }
+.copy-filters [aria-pressed=true] { font-weight: 650; }
+.project-copies > p { margin: 9px 0; }
+.manager-detail .copy-retain { display: flex; align-items: flex-start; gap: 7px; color: var(--text); }
+.copy-retain .glyph { margin-top: 2px; color: var(--muted); width: 16px; height: 16px; }
+.copy-retain strong { margin-right: 8px; color: var(--ink); }
+.copy-task { margin-top: 12px; border: 1px solid var(--line); border-radius: 11px; }
+.copy-task header { padding: 12px 13px 10px; }
+.copy-task header h4 { font-size: 14px; color: var(--ink); line-height: 1.5; margin: 0 0 2px; }
+.copy-task header button { gap: 3px; padding-inline: 6px; }
+.copy-task header .glyph { width: 14px; height: 14px; }
+.copy-task details { border-top: 1px solid #e9edf5; }
+.copy-task summary {
+  display: grid; grid-template-columns: minmax(0,1fr) auto minmax(75px, auto) 15px;
+  gap: 9px; padding: 10px 14px; align-items: center; cursor: pointer; font-size: 13px;
+}
+.copy-task summary::-webkit-details-marker { display: none; }
+.copy-task summary:hover, .copy-task details[open] summary { background: var(--surface); }
+.copy-task details:last-child:not([open]) summary { border-radius: 0 0 11px 11px; }
+.copy-task summary .glyph { width: 15px; height: 15px; color: var(--muted); }
+.copy-task details[open] summary .glyph { transform: rotate(180deg); }
+.copy-state { font-size: 12px; padding: 3px 7px; border-radius: 6px; background: #eef2f7; color: var(--muted); }
+.copy-state[data-state] { color: #894512; background: #fff1e5; }
+.copy-state[data-state=clean] { color: #216553; background: #e6f5ed; }
+.copy-state[data-state=checking], .copy-state[data-state=modified] { color: #334da2; background: #edf0ff; }
+.copy-bytes { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.copy-meta { padding: 10px 14px; }
+.copy-meta dl {
+  display: grid; grid-template-columns: 30px minmax(0,1fr); margin: 8px 0;
+  gap: 6px; font-size: 12px; line-height: 1.5; color: var(--muted);
+}
+.copy-meta dd { color: var(--ink); user-select: all; white-space: pre-wrap; }
+.copy-meta > div { flex-wrap: wrap; }
+.copy-pending { margin-top: 14px; font-size: 13px; }
+.copy-pending summary { color: var(--muted); cursor: pointer; padding-block: 8px; }
+.copy-pending > div { padding: 10px; border-top: 1px solid var(--line); }
+@media (max-width: 500px) {
+  .copy-task summary { gap: 5px; padding: 9px; grid-template-columns: minmax(0,1fr) auto auto 15px; }
+  .copy-state, .copy-filters button { padding-inline: 5px; }
+  .copy-overview { padding: 11px; }
+}

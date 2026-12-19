@@ -1,2 +1,8 @@
 export { AgentContext } from '../web/agents.tsx'
 export { PairPanel } from '../web/pair.tsx'
+export { ResumeReview } from '../web/resume-review.tsx'
+export { ResumeWriter, WriterConfirmation, readWriterDraft } from '../web/resume-writer.tsx'
+export { TeamModels, useTeam } from '../web/team-models.tsx'
+export { ManualApproval, CompareStart } from '../web/manual-approval.tsx'
+export { CreateTask } from '../web/tasks.tsx'
+export { ManualReview } from '../web/manual-review.tsx'

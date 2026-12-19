@@ -114,8 +114,8 @@ export class AgentRegistry {
     return adapter
   }
 
-  // 现有原生会话全部属于默认对话引擎，禁止把会话 ID 传给另一个引擎。
-  checkChatRequest(input: unknown) {
+  // 模型只随本轮消息提交。会话所属引擎和续聊 ID 始终由服务端决定。
+  checkChatRequest(input: unknown, kind: 'session' | 'message' = 'session') {
     if (!object(input)) throw httpError(400, '请提供会话参数。')
     if (['images', 'image', 'imagePaths', 'attachments'].some(key => Object.hasOwn(input, key))) {
       throw httpError(400, '普通会话不接受图片附件或本机图片路径。')
@@ -123,15 +123,23 @@ export class AgentRegistry {
     if (input.agentId !== undefined && input.agentId !== this.defaultAgentId) {
       throw httpError(409, '只读会话仅支持当前默认 Agent。')
     }
-    if (['model', 'reasoningEffort', 'assignment', 'assignments', 'nativeSessionId'].some(k => Object.hasOwn(input, k))) {
-      throw httpError(400, '只读会话沿用工作台配置及已绑定的原生会话。')
+    if (kind === 'message' && Object.hasOwn(input, 'discussion')) {
+      const pair = input.discussion
+      if (Object.keys(input).some(key => key !== 'text' && key !== 'discussion') || !object(pair) ||
+          Object.keys(pair).length !== 2 || !object(pair.A) || !object(pair.B)) {
+        throw httpError(400, '双人讨论需要单独指定 A、B 的模型设置。')
+      }
+      return { discussion: { A: pair.A, B: pair.B } }
     }
+    const allowed = kind === 'message' ? ['agentId', 'text', 'assignment'] : ['agentId', 'projectId', 'slot', 'title']
+    if (Object.keys(input).some(key => !allowed.includes(key))) {
+      throw httpError(400, '会话参数无效，请在发送消息时选择模型。')
+    }
+    return { assignment: input.assignment }
   }
 
-  chat(nativeSessionId: string | null): AgentBinding {
-    const { info } = this.executable(this.defaultAgentId, 'readOnly', nativeSessionId !== null)
-    this.checkAccess(info.id, info.defaultModel?.model)
-    return { agentId: info.id, model: info.defaultModel?.model ?? null, reasoningEffort: info.defaultModel?.reasoningEffort ?? null }
+  chat(nativeSessionId: string | null, selection?: unknown): AgentBinding {
+    return this.resolveSelection(selection, 'readOnly', nativeSessionId !== null)
   }
 
   write(selection: unknown): AgentBinding {
@@ -139,19 +147,20 @@ export class AgentRegistry {
   }
 
   review(selection: unknown): AgentBinding {
-    const binding = this.resolveSelection(selection, 'readOnly')
-    if (binding.agentId !== this.defaultAgentId) throw httpError(409, '只读审查仅支持当前默认执行引擎。')
-    return binding
+    return this.resolveSelection(selection, 'readOnly')
   }
 
-  private resolveSelection(selection: unknown, mode: AgentRequest['mode']): AgentBinding {
+  private resolveSelection(selection: unknown, mode: AgentRequest['mode'], resume = false): AgentBinding {
     const value = selection === undefined ? { agentId: this.defaultAgentId } : selection
     if (!object(value) || typeof value.agentId !== 'string'
       || Object.keys(value).some(k => !['agentId', 'model', 'reasoningEffort'].includes(k))) {
-      throw httpError(400, '候选模型设置无效。')
+      throw httpError(400, '模型设置无效，请重新选择。')
     }
     const { agentId, model, reasoningEffort } = value
-    const { info } = this.executable(agentId, mode)
+    if (mode === 'readOnly' && agentId !== this.defaultAgentId) {
+      throw httpError(409, '只读聊天和审查仅支持当前默认执行引擎。')
+    }
+    const { info } = this.executable(agentId, mode, resume)
     if (model === undefined && reasoningEffort === undefined) {
       this.checkAccess(agentId, info.defaultModel?.model)
       return { agentId, model: info.defaultModel?.model ?? null, reasoningEffort: info.defaultModel?.reasoningEffort ?? null }

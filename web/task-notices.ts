@@ -1,4 +1,5 @@
 import {inProgress, type AutomaticStatus} from '../shared/automatic.ts';
+import {pairActive, pairAttempt, type PairRun} from '../shared/pair.ts';
 import type {Competition} from '../server/competition-store.ts';
 
 export type NoticeTask = {
@@ -6,8 +7,10 @@ export type NoticeTask = {
 };
 export type TaskWatch = {
   projectId: string; taskId: string; title: string;
-  kind: 'automatic' | 'pair' | 'fusion' | 'queue'; runId: string;
+  kind: 'automatic' | 'pair' | 'fusion' | 'collaboration' | 'queue'; runId: string;
+  attempt?: number; mode?: 'solo';
 };
+export type PairSummary = Pick<PairRun, 'id' | 'taskId' | 'mode' | 'stage' | 'finishedAt'> & {attempt: number};
 type Result = 'complete' | 'attention' | 'cancelled';
 export type TaskNotice = TaskWatch & {result: Result; at: number; read: boolean};
 export type NoticeBook = {active: TaskWatch[]; items: TaskNotice[]};
@@ -51,12 +54,38 @@ export function manualSample(task: Pick<TaskWatch, 'taskId' | 'title' | 'project
   }
 }
 
-export function competitionSample(task: NoticeTask, record?: Competition | null) {
-  return inProgress(task.automatic) ? undefined : manualSample(identity(task), record);
+const validAttempt = (value?: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+export function collaborationSample(task: Pick<TaskWatch, 'taskId' | 'title' | 'projectId'> &
+  Partial<Pick<TaskWatch, 'runId' | 'mode'>>, run?: PairSummary | null): Sample | undefined {
+  if (!run?.id || run.taskId !== task.taskId || !validAttempt(run.attempt)) return;
+  // 旧通知中的 pair 表示两人各做一版。单人和双人共用进度查询，同一次执行不能中途切换模式。
+  if ((run.mode !== undefined && run.mode !== 'solo') || (task.runId === run.id && task.mode !== run.mode)) return;
+  if (run.mode === 'solo' && ['reviewing', 'repairing', 'rechecking', 'passed'].includes(run.stage)) return;
+  if (run.mode !== 'solo' && run.stage === 'written') return;
+  const watch: TaskWatch = {projectId: task.projectId, taskId: task.taskId, title: task.title,
+    kind: 'collaboration', runId: run.id, attempt: run.attempt, ...(run.mode && {mode: run.mode})};
+  if (pairActive(run.stage)) return run.finishedAt ? undefined : {watch};
+  if (!run.finishedAt) return;
+  switch (run.stage) {
+    case 'written':
+    case 'passed': return {watch, result: 'complete'};
+    case 'cancelled': return {watch, result: 'cancelled'};
+    case 'attention':
+    case 'failed':
+    case 'interrupted': return {watch, result: 'attention'};
+  }
+}
+
+export function competitionSample(task: NoticeTask, record?: Competition | null, pair?: PairRun | null) {
+  if (inProgress(task.automatic)) return;
+  if (pair && !record) return collaborationSample(identity(task), {...pair, attempt: pairAttempt(pair)});
+  return manualSample(identity(task), record);
 }
 
 export const sameTask = (a: TaskWatch, b: TaskWatch) => a.taskId === b.taskId && a.projectId === b.projectId;
-export const sameRun = (a: TaskWatch, b: TaskWatch) => sameTask(a, b) && a.kind === b.kind && a.runId === b.runId;
+export const sameRun = (a: TaskWatch, b: TaskWatch) => sameTask(a, b) && a.kind === b.kind &&
+  a.mode === b.mode && a.runId === b.runId && a.attempt === b.attempt;
 const limit = 40;
 
 export function observe(book: NoticeBook, sample: Sample, at: number, read: boolean): NoticeBook {
@@ -68,6 +97,8 @@ export function observe(book: NoticeBook, sample: Sample, at: number, read: bool
     // 避免自动协作的中间结果和晚到的列表响应反复覆盖新阶段。
     if (active?.kind === 'automatic' && watch.kind !== 'automatic') return book;
     const latest = active ?? previous;
+    if (latest?.kind === 'collaboration' && watch.kind === 'collaboration' &&
+        (watch.attempt ?? 0) <= (latest.attempt ?? 0)) return book;
     if (latest?.kind === 'automatic' && watch.kind === 'automatic') {
       const order = ['initial', 'pair', 'fusion'];
       if (order.indexOf(watch.runId) < order.indexOf(latest.runId)) return book;
@@ -97,8 +128,12 @@ export function restoreBook(raw: string | null): NoticeBook {
     if (!Array.isArray(value?.active) || !Array.isArray(value?.items)) return empty;
     const valid = (x: TaskWatch) => x && [x.taskId, x.projectId, x.runId].every(id =>
       typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) && typeof x.title === 'string' && x.title.length <= 128 &&
-      (x.kind === 'pair' || x.kind === 'fusion' || (x.kind === 'automatic' && ['initial','pair','fusion'].includes(x.runId)));
-    const brief = ({projectId, taskId, runId, kind, title}: TaskWatch) => ({projectId, taskId, runId, kind, title});
+      (x.mode === undefined || (x.kind === 'collaboration' && x.mode === 'solo')) &&
+      (x.kind === 'pair' || x.kind === 'fusion' || (x.kind === 'collaboration' && validAttempt(x.attempt)) ||
+        (x.kind === 'automatic' && ['initial','pair','fusion'].includes(x.runId)));
+    const brief = ({projectId, taskId, runId, kind, title, attempt, mode}: TaskWatch) => ({
+      projectId, taskId, runId, kind, title, ...(kind === 'collaboration' ? {attempt} : {}), ...(mode && {mode}),
+    });
     const active: TaskWatch[] = [];
     const items: TaskNotice[] = [];
     const seen = new Set<string>();

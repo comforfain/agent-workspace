@@ -131,7 +131,7 @@ export function registerTestRoutes<P,R extends {checkedAt:string}>(app: FastifyI
     active.done = execute(input, plan, entry, controller)
     return reply.code(202).send(state)
   })
-  return {async close() {
+  return {get busy() {return !!active}, async close() {
     closing = true
     const job = active
     job?.controller.abort()

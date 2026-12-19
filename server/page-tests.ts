@@ -41,10 +41,14 @@ function decode(value: unknown): PageTestReport | undefined {
   if (valid(progress) && valid(staleList)) return {progress,staleList,checkedAt}
 }
 
+export function pageTestStore(dataDir: string) {
+  return testReportStore<PageTestReport>(dataDir,'page-tests',decode)
+}
+
 export function registerPageTests(app: FastifyInstance, read: ReadPagePlan, dataDir: string, run = runPageTests) {
   return registerTestRoutes<PageInputs,PageTestReport>(app, {
     kind:'page-tests',read,timeout:45_000,fallback,
-    history:testReportStore<PageTestReport>(dataDir,'page-tests',decode),
+    history:pageTestStore(dataDir),
     async evaluate({html,script},signal) {
       const result = await run(html,script,signal)
       const report = decode({...result,checkedAt:new Date().toISOString()})

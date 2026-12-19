@@ -1,7 +1,8 @@
 import {useId} from 'react';
 import type {Project} from './api';
 import {editable as canEdit, queueCalls, type QueueItem, type QueueState} from './task-queue';
-import {stages} from './task-progress';
+import {stages} from './task-history';
+import {projectLocations} from './project-locations';
 import {Glyph} from './workspace-art';
 import './queue-panel.css';
 
@@ -50,7 +51,11 @@ function QueueDetails({item, position, project}: {item: QueueItem; position: num
 export function QueuePanel({queue, projects, onMove, onRemove, onClear, onStart, onPause, onView, onCheck}: Props) {
   const description = useId();
   const {items, mode, message} = queue;
-  const names = new Map(projects.map(project => [project.id, project.name]));
+  const locations = projectLocations(projects);
+  const names = new Map(projects.map(({id,name}) => {
+    const parent = locations.get(id);
+    return [id, parent ? name + ' · ' + parent : name];
+  }));
   const waiting = items.filter(item => item.status === 'waiting');
   const missing = waiting.some(item => !names.has(item.projectId));
   const active = items.some(item => item.status === 'active' || item.status === 'starting');
